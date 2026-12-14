@@ -131,6 +131,20 @@ Build-Countdown.ps1         # 读秒版
 3. 需自备 `personal.properties`（包名）与 `keystore/`（签名）；二者已在 `.gitignore` 中排除，不会进入仓库。
 4. 连续两次构建可能遇到 `java.net.BindException: Address already in use`，是上一个 Gradle daemon 端口未释放，重跑一次即可。
 
+## 固件烧录脚本
+
+`scripts/motonav-flash.py`（2026-12-14 入库）——ESP32-S3 圆屏的烧录助手。
+读出真实分区表后自动判定「只写 app 区」（路线 A）还是「重建分区表」（路线 B），
+写入前强制再校验一次，任何写操作都要求显式 `--yes`。
+
+需要 Python + esptool。**esptool 5.x 与 4.x 的命令行不兼容**：`write-flash` / `write_flash`、
+`--flash-size` / `--flash_size` 两代写法不同，且 5.x 起 `--flash-size` 归属子命令，
+放在全局位置会报 `No such option`。脚本按 5.x 编写。
+
+项目根的 `tools/` 下另有一份同名副本（与 arduino-cli 等大文件放在一起，不入库），内容与仓库版一致。
+脚本会自动向上寻找含 `downloads` / `firmware-build` / `backup` 的目录作为项目根，
+也可用环境变量 `MOTONAV_ROOT` 显式指定，因此放在 `tools/` 或 `scripts/` 下都能正确定位。
+
 ## 已知限制
 
 | 场景 | 表现 | 原因 |
