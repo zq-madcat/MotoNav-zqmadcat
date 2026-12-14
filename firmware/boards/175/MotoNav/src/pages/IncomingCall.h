@@ -38,6 +38,10 @@ void gInstrumentTap(int x,int y);
 void dragEnd();
 void dragAbort();
 
+// v7.12.13 音乐页点击的最长按住时间：超过这个时长当作"扶着屏幕"，不算点击。
+// 骑行中手搭在屏上、袖子蹭过，大多是持续接触，用时间把它和"快速轻点"分开。
+#define MUSIC_TAP_HOLD 600
+
 // 读触摸：按下 → 报坐标；来电时按住够久 → 接听；拖动 → 跟手换页（v5.5）
 // 手指离开超过 0.15 秒才算松开（防止读数偶尔丢一下）
 void touchPoll() {
@@ -66,11 +70,12 @@ void touchPoll() {
     if (callOn || pairOn || touchEat || fxOn) dragAbort();
     else dragMove(touchX1 - touchX0, touchY1 - touchY0, now);
   } else if (touchDown && now - touchLastSeen > 80) {
+    const unsigned long heldFor = touchHoldAt ? now - touchHoldAt : 0;   // v7.12.13 按住时长
     touchDown = false;
     touchHoldAt = 0;
     if (callOn || pairOn || touchEat || fxOn) dragAbort();
     else {
-      if (page == 2 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) musicTap(touchX0, touchY0);
+      if (page == 2 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36 && heldFor < MUSIC_TAP_HOLD) musicTap(touchX0, touchY0);
       if (page == 3 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) gInstrumentTap(touchX0,touchY0);
       if (page == 1 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) weatherTap();
       dragEnd();

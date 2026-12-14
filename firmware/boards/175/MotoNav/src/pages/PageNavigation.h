@@ -66,6 +66,14 @@ int16_t chordHalf[LCD_HEIGHT];   // 每一行在圆里的半宽（圆外不用�
 bool chordReady = false;
 void drawNavFrame();
 
+// v7.12.14 音乐页改为方向手势：上划上一首、下划下一首、点击播放/暂停。
+// 画面一行不动。音乐页的上下方向本来就没被占用（只有左划返回首页），不冲突。
+#define MUSIC_BTN_R       43     // 按钮显示半径（原先写死字面量 43）
+#define MUSIC_SWIPE_PX    80     // 上下划触发距离（约 8mm）
+#define MUSIC_SWIPE_GAP  300     // 两次滑动的最小间隔（毫秒），防同一次手势连续触发
+uint32_t musicSwipeAt = 0;       // 最近一次滑动切歌的时刻
+bool musicVerticalSwipe(int dx, int dy);   // 定义在下面，dragMove 先用到
+
 // v7.8 音乐页：歌名/歌手图片栏 5/6；#Z,有会话,播放中,按钮位掩码。
 void drawMusic() {
   gfx->fillScreen(C_BLACK);
@@ -94,7 +102,7 @@ void drawMusic() {
     int x = CX + (i - 1) * 100, y = 335;
     bool enabled = hidMusicMode ? (hidMediaReady() || appleMedia.controlReady(i)) : linked && musicHave;
     uint16_t c = enabled ? C_WHITE : C_GREY;
-    aaDisc(x, y, 43, enabled && musicPressed == i ? 0x0470 : enabled ? 0x19A7 : 0x1082);
+    aaDisc(x, y, MUSIC_BTN_R, enabled && musicPressed == i ? 0x0470 : enabled ? 0x19A7 : 0x1082);
     if (i == 1) {
       if (hidMusicMode && !appleMedia.playback.known) {
         gfx->fillTriangle(x - 19, y - 15, x - 19, y + 15, x + 1, y, c);
@@ -311,6 +319,7 @@ void dragMove(int dx, int dy, unsigned long now) {
   touchVectorToCanvas(vx, vy);
   dx = (int)lroundf(vx); dy = (int)lroundf(vy);
   if (!dragging) {
+    if (page == 2 && musicVerticalSwipe(dx, dy)) return;   // v7.12.13 上下划切歌，不参与换页
     int threshold = page == 2 ? 36 : DRAG_START;
     if (abs(dx) < threshold && abs(dy) < threshold) return;
     dragHoriz = abs(dx) >= abs(dy);
@@ -361,22 +370,24 @@ void gInstrumentTap(int x,int y) {
   drawGInstrument();
 }
 
-int musicButtonAt(int x, int y) {
-  float dx = x - CX, dy = y - CX;
-  touchVectorToCanvas(dx, dy);
-  x = lroundf(CX + dx); y = lroundf(CX + dy);
-  for (int i = 0; i < 3; i++) {
-    int bx = CX + (i - 1) * 100;
-    if ((x - bx) * (x - bx) + (y - 335) * (y - 335) <= 49 * 49) return i;
-  }
-  return -1;
+// v7.12.14 点击区放大到全屏：圆面上任意位置轻点都是播放/暂停，完全不必瞄准。
+// 误触主要靠 IncomingCall.h 的按住时长（<600ms）挡：扶着屏幕、搭手、慢摸都不算点击。
+// 若将来要收窄，把下面的 return 换成带边界判断的版本即可。
+bool musicTapZone(int x, int y) {
+  (void)x; (void)y;
+  return true;
 }
 
-void musicTap(int x, int y) {
-  if (dragging || page != 2 || callOn || pairOn || !bleConnected || !bleAuthed) return;
-  int button = musicButtonAt(x, y);
+// 按下高亮用：点击只会是播放/暂停。
+int musicButtonAt(int x, int y) {
+  return musicTapZone(x, y) ? 1 : -1;
+}
+
+// 把一次按键真正发给手机（原 musicTap 的主体）。
+void musicSendTap(int button) {
+  if (callOn || pairOn || !bleConnected || !bleAuthed) return;
+  const int bx = CX + (button - 1) * 100, by = 335;
   if (hidMusicMode) {
-    if (button < 0) return;
     bool hidReady = hidMediaReady();
     if (!hidReady && !appleMedia.controlReady(button)) { musicAck = 7; musicAckUntil = millis() + 2500; musicDirty = true; return; }
     if (hidTapAt && millis() - hidTapAt < 120) return;
@@ -387,12 +398,37 @@ void musicTap(int x, int y) {
     if (!hidPulses.enqueue(button)) { musicAck = 8; musicAckUntil = millis() + 2500; musicDirty = true; }
     return; // no T,M,P/T/N: do not also control Apple Music through the App
   }
-  if (button < 0 || !musicHave) {
-    pendingEvt = String("T,M,H,") + x + "," + y + "," + button;
-    return;
-  }
-  pendingEvt = String("T,M,") + (button == 0 ? "P" : button == 1 ? "T" : "N") + "," + x + "," + y + "," + button;
+  if (!musicHave) { pendingEvt = String("T,M,H,") + bx + "," + by + "," + button; return; }
+  pendingEvt = String("T,M,") + (button == 0 ? "P" : button == 1 ? "T" : "N") + "," + bx + "," + by + "," + button;
   musicAck = 1; musicAckUntil = millis() + 2500; musicDirty = true;
+}
+
+// 点击：播放 / 暂停。抬手即发，没有等待。
+void musicTap(int x, int y) {
+  if (dragging || page != 2 || callOn || pairOn) return;
+  if (!musicTapZone(x, y)) return;
+  musicSendTap(1);
+}
+
+// 上下划切歌：向上=上一首(0)，向下=下一首(2)。同一次手势只触发一次。
+void musicSwipe(int dy) {
+  if (page != 2 || callOn || pairOn) return;
+  if (millis() - musicSwipeAt < MUSIC_SWIPE_GAP) return;
+  musicSwipeAt = millis();
+  const int button = dy < 0 ? 0 : 2;
+  musicPressed = button;                             // 点亮对应按钮作为反馈
+  musicDirty = true;
+  musicSendTap(button);
+}
+
+// 竖直方向够长、且明显比横向长（2*|dy| > 3*|dx|，超过约 56°）才算切歌手势。
+// 返回 true 表示这次拖动已被当作切歌，不要再拿去换页。
+bool musicVerticalSwipe(int dx, int dy) {
+  const int ax = abs(dx), ay = abs(dy);
+  if (ay < MUSIC_SWIPE_PX) return false;
+  if (ay * 2 <= ax * 3) return false;
+  musicSwipe(dy);
+  return true;
 }
 
 // 固定页面不因导航距离自动跳转；音乐回执照常刷新。
