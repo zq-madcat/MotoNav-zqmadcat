@@ -2,13 +2,19 @@
 
 > **本仓库是个人修改版，不是上游官方仓库。**
 >
-> 基于 [zyn950929/MotoNav](https://github.com/zyn950929/MotoNav) 的 8.3.26 源码修改，
+> 基于 [Koo0527/New-MotoNav](https://github.com/Koo0527/New-MotoNav) 的 8.3.26 源码修改，
 > 当前版本 **8.3.28**（安卓普通版）。全部改动是新增「圆屏指定音乐播放器」功能，
 > 详细清单见 **[CHANGES-LOCAL.md](CHANGES-LOCAL.md)**。
 >
 > 固件与 iOS 工程未做任何修改。许可沿用上游的 [非商业使用条款](LICENSE.md)：
 > 允许个人非商业使用与免费分享修改版，须保留条款与来源、并标注修改内容。
-> 上游官方仓库请访问 [zyn950929/MotoNav](https://github.com/zyn950929/MotoNav)。
+> 上游仓库请访问 [Koo0527/New-MotoNav](https://github.com/Koo0527/New-MotoNav)。
+>
+> **关于原始作者（2026-12-14 说明）**：最早的项目仓库 `zyn950929/MotoNav` 已被原作者删除
+> ——作者账号仍在，但公开仓库已清零。本仓库的基线取自现存最完整的镜像
+> [Koo0527/New-MotoNav](https://github.com/Koo0527/New-MotoNav)（App 8.3.26 / iOS 0.16.0 build27 / 固件 pages.5）。
+> 因此**下文正文中指向 `zyn950929/MotoNav` 的 Release、PR、Actions 链接均已失效**；
+> 那些是上游原文的历史记录，为保持溯源真实未作改动。
 
 手机配合 ESP32-S3 圆屏的导航项目。安卓现在分成**两套独立工程**，请按是否需要红绿灯读秒选择；不要把两套源码互相覆盖。iOS 最新源码更新为 **0.16.0 Build12**，见下方说明。
 

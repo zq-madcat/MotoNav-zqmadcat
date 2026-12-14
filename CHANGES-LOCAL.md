@@ -2,7 +2,8 @@
 
 本仓库是 **MotoNav 的个人修改版**，不是上游官方仓库。
 
-- **上游项目**：[zyn950929/MotoNav](https://github.com/zyn950929/MotoNav)
+- **上游项目**：[Koo0527/New-MotoNav](https://github.com/Koo0527/New-MotoNav)
+  （更早的原始仓库 `zyn950929/MotoNav` 已被作者删除，账号公开仓库已清零；本仓库基线取自上述镜像）
 - **基线版本**：`8.3.26`（安卓普通版 `versionCode 130`）
 - **当前版本**：`8.3.28`（安卓普通版 `versionCode 132`）
 - **许可**：[非商业使用条款](LICENSE.md)（沿用上游，未做任何修改）
@@ -108,5 +109,5 @@ Build-Countdown.ps1         # 读秒版
 - 分享时须保留该条款、原有版权声明与项目来源，并标注修改内容（本文件即为此用）；
 - 禁止任何形式的商业使用。
 
-上游项目：[zyn950929/MotoNav](https://github.com/zyn950929/MotoNav)
+上游项目：[Koo0527/New-MotoNav](https://github.com/Koo0527/New-MotoNav)（原始仓库 `zyn950929/MotoNav` 已被作者删除）
 界面参考致谢：[coolcoolmanman-design/MotoNav](https://github.com/coolcoolmanman-design/MotoNav)
