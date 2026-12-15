@@ -430,6 +430,10 @@ object BleLink {
             screenStats = "小地图 ${p[1]} 帧/秒（画一帧 ${p[2]} 毫秒，推到屏幕 ${p[3]} 毫秒$mhz）$more$ras"
             return
         }
+        if (p.size >= 3 && p[0] == "T" && p[1] == "BG") {   // v8.3.34 背景图：清单 T,BG,L,... / 换图后 T,BG,<槽位>
+            if (p[2] == "L") BgFeeder.onDeviceList(p) else p[2].toIntOrNull()?.let { BgFeeder.onRefill(it) }
+            return
+        }
         if (p.size >= 2 && p[0] == "T") { CallWatcher.onScreenTouch(p); return }   // v5.3 圆屏触屏接听
         if (p.size >= 3 && p[0] == "V") {                // v7.6 圆屏电量：V,百分比,充电,USB,mV
             markVerified()
@@ -457,12 +461,14 @@ object BleLink {
             markVerified()
             val t = p[1].toIntOrNull() ?: return
             val id = p[2].toIntOrNull() ?: return
+            if (t == BgFeeder.TYPE_BG) { BgFeeder.onAck(id, true); return }   // v8.3.29 背景图
             MapFeeder.onAck(t, id)
             return
         }
         if (p.size >= 3 && p[0] == "N") {
             val t = p[1].toIntOrNull() ?: return
             val id = p[2].toIntOrNull() ?: return
+            if (t == BgFeeder.TYPE_BG) { BgFeeder.onAck(id, false); return }  // v8.3.29 背景图
             MapFeeder.onNack(t, id)
             return
         }
@@ -586,6 +592,7 @@ object BleLink {
         BootBrand.sync()
         syncClock(true)
         MapFeeder.onLinkReady()            // v2.0 地图块和路线重发
+        BgFeeder.onLinkReady()             // v8.3.29 音乐页背景图：首次连上把 5 个槽位填满
     }
 
     /** This command is never cached/replayed: a reconnect must use the current wall clock. */

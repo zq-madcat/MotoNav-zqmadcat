@@ -145,8 +145,22 @@ import androidx.appcompat.app.AppCompatActivity
  *   v8.2  界面整理：首页顶部一张状态卡（圆屏名字、电量、配对提示，导航 / 巡航中多一行）；巡航改成一行；
  *         设置分成「圆屏显示 / 导航语音 / 圆屏设置 / 地图 Key」四组，可折叠，收起时显示一行当前设置；
  *         调试信息、测试按钮、屏幕速度、地图来源、帧率等挪进「开发者选项」，默认隐藏（连点 5 下版本号打开）
+ *   v8.3.29 音乐页背景图：设置里选多张图，手机压缩成 466×466 后按槽位发给圆屏（bulk type 7）；
+ *          圆屏屏保每 30 秒随机换一张并发 "T,BG,<槽位>" 请求补货，手机随机补一张新图（配合固件 v7.12.18）
+ *   v8.3.30 背景图裁剪：选完图逐张进裁剪页，圆形遮罩=圆屏可见范围，单指拖图/双指捏合调位置，
+ *          没调的用自动居中（可跳过/全部自动居中）
+ *   v8.3.31 背景图库管理页：网格看全部小图 + 槽位/排队角标，✕ 单删、多选批量删、点图预览、
+ *          「添加图片」追加（走裁剪页）、清空；设置页「选择/清空」收进图库页
+ *   v8.3.32 屏保换图间隔：设置页滑块 5~300 秒，发 #BGP,<秒> 给圆屏（固件 v7.12.19），本地记住并重连补发
+ *   v8.3.33 换图间隔滑块范围收窄为 5~30 秒（一档 1 秒，短间隔好精细调）
+ *   v8.3.34 圆屏 50 槽位 + 洗牌循环：圆屏认证后上报已有清单 T,BG,L,...，手机按图内容 hash 对账增量补传，
+ *          图库上限 200 张（图库页每页 50 张，「显示更多」翻页）；删图会发 #BGD 清掉圆屏对应槽位
+ *   v8.3.35 跟随固件 v7.12.21：圆屏槽位 50 → 20（配合降帧试验，排查偶发重启）
+ *   v8.3.36 修复：清槽 #BGD 改为一条命令带多个槽位（原来多条同前缀被发送队列去重只发最后一条，
+ *          导致对账卡在 4/20）；清槽后发 #BGL? 让圆屏重报清单；发图确认 12 秒超时重试；
+ *          图库页/裁剪页顶部给状态栏留白
  */
-const val APP_VERSION = "v8.3.28"
+const val APP_VERSION = "v8.3.36"
 
 class MainActivity : AppCompatActivity() {
     // ---------------- 配色（罪恶都市夜景：深紫黑底、霓虹粉、青色） ----------------
@@ -1120,6 +1134,7 @@ class MainActivity : AppCompatActivity() {
             "App 优先连上次那块；身边有几块圆屏、想连另一块时点「换一块」。编号在圆屏首页下方",
             textLink("换一块") { BleLink.switchScreen(this); toast("正在找另一块圆屏…") }))
         musicSection(card)
+        bgSection(card)
     }
 
     /** v8.3.27 音乐播放器：圆屏按键控制哪个 App；手机没在放音乐时要不要自动把它启动起来 */
@@ -1168,6 +1183,40 @@ class MainActivity : AppCompatActivity() {
                 "上次控制过「${MusicPicker.labelOf(this, last)}」，点上面「选择」可把它设为默认"
             else MusicLaunch.ready(this)
         }
+    }
+
+    /** v8.3.29 音乐页背景图；v8.3.31 选图/裁剪/删除统一收进「背景图库」页（配合固件 v7.12.18） */
+    private fun bgSection(card: LinearLayout) {
+        card.addView(divider())
+        card.addView(subhead("音乐页背景图"))
+        card.addView(settingRow("背景图库",
+            "选图、逐张裁剪、删除都在图库里管理（圆屏存 ${BgFeeder.SLOTS} 张本地循环播放，手机图库最多 ${BgFeeder.MAX_IMAGES} 张）",
+            textLink("管理") { startActivity(Intent(this, BgGalleryActivity::class.java)) }))
+        val bgSub = label("", 12f, SUB).apply { setPadding(0, dp(6), 0, 0) }
+        card.addView(bgSub)
+        refreshers += { bgSub.text = BgFeeder.status }
+        // v8.3.32 换图间隔：滑块 5~300 秒，松手保存并发给圆屏（固件 v7.12.19 #BGP）
+        card.addView(divider())
+        val gapVal = label("${BgFeeder.periodSec(this)} 秒", 14f, CYAN)
+        card.addView(settingRow("换图间隔", "屏保中多久换一张图（5~30 秒）", gapVal))
+        val gapSeek = SeekBar(this).apply {
+            max = BgFeeder.PERIOD_MAX - BgFeeder.PERIOD_MIN
+            progress = BgFeeder.periodSec(this@MainActivity) - BgFeeder.PERIOD_MIN
+            progressTintList = ColorStateList.valueOf(CYAN)
+            thumbTintList = ColorStateList.valueOf(CYAN)
+            progressBackgroundTintList = ColorStateList.valueOf(STROKE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
+                    gapVal.text = "${p + BgFeeder.PERIOD_MIN} 秒"
+                }
+                override fun onStartTrackingTouch(sb: SeekBar) {}
+                override fun onStopTrackingTouch(sb: SeekBar) {
+                    BgFeeder.setPeriodSec(this@MainActivity, sb.progress + BgFeeder.PERIOD_MIN)
+                }
+            })
+        }
+        card.addView(gapSeek, lpMatch(top = 2, bottom = 4))
+        card.addView(note("每张图都会先裁成 466×466 JPEG；没手动调的直接用自动居中。圆屏音乐页静置 15 秒后进入屏保显示；连上圆屏后自动同步"))
     }
 
     /** v8.3.27 选播放器：列出扫描到的播放器，可刷新、可放开到全部已安装应用 */

@@ -14,6 +14,7 @@ class MotoNavApp : Application() {
         RideRecorder.init(this)
         BootBrand.load(this)
         MusicBridge.init(this)
+        BgFeeder.init(this)
         CrashLog.install(this)
         Keys.apply(this)
         NaviBridge.initPrivacy(this)
