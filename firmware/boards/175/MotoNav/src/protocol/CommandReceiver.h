@@ -32,6 +32,27 @@ void handleText(const String &m) {
   if(!instrumentReply.length())instrumentReply=gInstrumentCommand(m);
   if(instrumentReply.length()){pendingInstrumentStatus=instrumentReply;return;}
   if(m=="#BC,1" || m=="#BC,0") {setRasterBuildingCarry(m=="#BC,1");return;}
+  if(m.startsWith("#BGP,")) {                            // v7.12.19 屏保换图间隔（秒，5~300，存 NVS）
+    int sec = m.substring(5).toInt();
+    if (sec > 0) bgSetPeriodSec(sec);
+    return;
+  }
+  if(m.startsWith("#BGD,")) {                            // v7.12.22 清槽：一次可多个 "#BGD,0,1,5"（v7.12.20 只认单个）
+    String a = m.substring(5);
+    unsigned int start = 0;
+    while (start <= a.length()) {
+      int comma = a.indexOf(',', start);
+      String one = comma < 0 ? a.substring(start) : a.substring(start, comma);
+      if (one.length()) bgClearSlot(one.toInt());
+      if (comma < 0) break;
+      start = (unsigned int)comma + 1;
+    }
+    return;
+  }
+  if(m == "#BGL?") {                                     // v7.12.22 手机查询圆屏已有背景图清单
+    bgListDirty = true;
+    return;
+  }
   if(m.startsWith("#TIME,")) {
     if(homeClock.receive(m.c_str(),millis())) {
       drawHomeClock();

@@ -66,11 +66,17 @@ int16_t chordHalf[LCD_HEIGHT];   // 每一行在圆里的半宽（圆外不用�
 bool chordReady = false;
 void drawNavFrame();
 
-// v7.12.14 音乐页改为方向手势：上划上一首、下划下一首、点击播放/暂停。
-// 画面一行不动。音乐页的上下方向本来就没被占用（只有左划返回首页），不冲突。
-#define MUSIC_BTN_R       43     // 按钮显示半径（原先写死字面量 43）
-#define MUSIC_SWIPE_PX    80     // 上下划触发距离（约 8mm）
-#define MUSIC_SWIPE_GAP  300     // 两次滑动的最小间隔（毫秒），防同一次手势连续触发
+// v7.12.15 音乐页回到三列，但三列不等大：中间播放键放大、左右切歌键缩小。
+// 关键是视觉尺寸和命中分区一一对齐——上一版"圆形优先 + 分区兜底"就是因为
+// 圆的边缘越界吃掉了中列，才让中间反而更难按。
+#define MUSIC_BTN_Y       332    // 三键圆心所在的 y
+#define MUSIC_BTN_SIDE_X  125    // 左右键圆心到屏幕中心的距离（中间键在 CX）
+#define MUSIC_BTN_R_SIDE   33    // 左右切歌键半径
+#define MUSIC_BTN_R_MAIN   56    // 中间播放键半径
+#define MUSIC_ZONE_HALF    88    // 中列半宽：分界 x = CX ± 88，中列 176px、左右各 145px
+// 上下划作为同一动作的第二入口保留：上划=上一首（等同点左边），下划=下一首，结果一致不冲突。
+#define MUSIC_SWIPE_PX     80    // 上下划触发距离（约 8mm）
+#define MUSIC_SWIPE_GAP   300    // 两次滑动的最小间隔（毫秒），防同一次手势连续触发
 uint32_t musicSwipeAt = 0;       // 最近一次滑动切歌的时刻
 bool musicVerticalSwipe(int dx, int dy);   // 定义在下面，dragMove 先用到
 
@@ -98,24 +104,30 @@ void drawMusic() {
   }
   if (musicAck > 0 && musicAck <= 11) state = feedback[musicAck];
   printCentered(state, CX, showLyrics ? 272 : 257, 2, musicAck == 4 ? C_ORANGE : C_GREY);
-  for (int i = 0; i < 3; i++) {
-    int x = CX + (i - 1) * 100, y = 335;
-    bool enabled = hidMusicMode ? (hidMediaReady() || appleMedia.controlReady(i)) : linked && musicHave;
-    uint16_t c = enabled ? C_WHITE : C_GREY;
-    aaDisc(x, y, MUSIC_BTN_R, enabled && musicPressed == i ? 0x0470 : enabled ? 0x19A7 : 0x1082);
-    if (i == 1) {
-      if (hidMusicMode && !appleMedia.playback.known) {
-        gfx->fillTriangle(x - 19, y - 15, x - 19, y + 15, x + 1, y, c);
-        gfx->fillRect(x + 7, y - 15, 5, 30, c); gfx->fillRect(x + 16, y - 15, 5, 30, c);
-      } else if (musicPlaying) {
-        gfx->fillRect(x - 13, y - 15, 8, 30, c);
-        gfx->fillRect(x + 5, y - 15, 8, 30, c);
-      } else gfx->fillTriangle(x - 10, y - 17, x - 10, y + 17, x + 17, y, c);
-    } else {
-      int sign = i == 0 ? -1 : 1;
-      gfx->fillTriangle(x - sign * 12, y - 15, x - sign * 12, y + 15, x + sign * 10, y, c);
-      gfx->fillRect(x + sign * 15 - 3, y - 15, 6, 30, c);
+  // v7.12.15 三列不等大：中间播放键半径 56，左右切歌键 33。
+  // 每个键都完整落在自己的命中列里（左列 <145、中列 145~321、右列 >321），
+  // 所以"看到哪个按哪个"和实际触发一定一致，不存在边缘越界。
+  {
+    const int y = MUSIC_BTN_Y;
+    const bool enSide = hidMusicMode ? (hidMediaReady() || appleMedia.controlReady(0)) : linked && musicHave;
+    const bool enMain = hidMusicMode ? (hidMediaReady() || appleMedia.controlReady(1)) : linked && musicHave;
+    const uint16_t cs = enSide ? C_WHITE : C_GREY, cm = enMain ? C_WHITE : C_GREY;
+    for (int k = 0; k < 2; k++) {                      // k=0 左（上一首） k=1 右（下一首）
+      const int x = k ? CX + MUSIC_BTN_SIDE_X : CX - MUSIC_BTN_SIDE_X;
+      const int btn = k ? 2 : 0;
+      const int sign = k ? 1 : -1;
+      aaDisc(x, y, MUSIC_BTN_R_SIDE, enSide && musicPressed == btn ? 0x0470 : enSide ? 0x19A7 : 0x1082);
+      gfx->fillTriangle(x - sign * 9, y - 12, x - sign * 9, y + 12, x + sign * 8, y, cs);
+      gfx->fillRect(x + sign * 12 - 2, y - 12, 5, 24, cs);
     }
+    aaDisc(CX, y, MUSIC_BTN_R_MAIN, enMain && musicPressed == 1 ? 0x0470 : enMain ? 0x19A7 : 0x1082);
+    if (hidMusicMode && !appleMedia.playback.known) {
+      gfx->fillTriangle(CX - 24, y - 19, CX - 24, y + 19, CX + 1, y, cm);
+      gfx->fillRect(CX + 9, y - 19, 7, 38, cm); gfx->fillRect(CX + 21, y - 19, 7, 38, cm);
+    } else if (musicPlaying) {
+      gfx->fillRect(CX - 17, y - 19, 11, 38, cm);
+      gfx->fillRect(CX + 6, y - 19, 11, 38, cm);
+    } else gfx->fillTriangle(CX - 12, y - 22, CX - 12, y + 22, CX + 22, y, cm);
   }
   if (hidMusicMode && appleMedia.available) {
     double duration = AppleMediaData::duration(appleMedia.values[3].text.c_str());
@@ -267,6 +279,7 @@ void slideCommit() {
     onWaitScreen = false;
   } else if (page == 2) {
     onWaitScreen = false; musicDirty = true; pendingEvt = "T,M,Q";
+    bgIdleAt = millis();                              // v7.12.16 刚进音乐页要重新计时，否则会立刻屏保
   } else if (page == 1) {
     onWaitScreen = false;
     wxDirty = false;
@@ -370,17 +383,17 @@ void gInstrumentTap(int x,int y) {
   drawGInstrument();
 }
 
-// v7.12.14 点击区放大到全屏：圆面上任意位置轻点都是播放/暂停，完全不必瞄准。
-// 误触主要靠 IncomingCall.h 的按住时长（<600ms）挡：扶着屏幕、搭手、慢摸都不算点击。
-// 若将来要收窄，把下面的 return 换成带边界判断的版本即可。
-bool musicTapZone(int x, int y) {
-  (void)x; (void)y;
-  return true;
-}
-
-// 按下高亮用：点击只会是播放/暂停。
+// v7.12.15 三列分区：左=上一首、中=播放/暂停、右=下一首。
+// 纵向不限（整屏高都算），横向以 CX±88 分界——正好等于三个键视觉范围的间隙，
+// 所以"看到哪个按哪个"与实际触发一致。
 int musicButtonAt(int x, int y) {
-  return musicTapZone(x, y) ? 1 : -1;
+  (void)y;
+  float dx = x - CX, dy = y - CX;
+  touchVectorToCanvas(dx, dy);
+  x = lroundf(CX + dx);
+  if (x < CX - MUSIC_ZONE_HALF) return 0;
+  if (x > CX + MUSIC_ZONE_HALF) return 2;
+  return 1;
 }
 
 // 把一次按键真正发给手机（原 musicTap 的主体）。
@@ -403,11 +416,10 @@ void musicSendTap(int button) {
   musicAck = 1; musicAckUntil = millis() + 2500; musicDirty = true;
 }
 
-// 点击：播放 / 暂停。抬手即发，没有等待。
+// 点击：抬手即发，落在哪一列就是哪个动作。
 void musicTap(int x, int y) {
   if (dragging || page != 2 || callOn || pairOn) return;
-  if (!musicTapZone(x, y)) return;
-  musicSendTap(1);
+  musicSendTap(musicButtonAt(x, y));
 }
 
 // 上下划切歌：向上=上一首(0)，向下=下一首(2)。同一次手势只触发一次。
@@ -439,7 +451,9 @@ void musicTick() {
     musicDirty = true;
   }
   if (page != 2 || callOn || pairOn || sliding) return;
+  if (bgShowing) { bgTick(); musicDirty = false; return; }   // v7.12.18 屏保：只跑背景图节拍，不重绘界面
   if (musicDirty) { musicDirty = false; drawMusic(); }
+  if (bgIdleAt && millis() - bgIdleAt >= BG_IDLE_MS) bgEnter();   // 闲置超时 → 整屏铺图
 }
 
 // 天气列共享请求和数据；保持用户手动选中的页面。

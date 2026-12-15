@@ -24,6 +24,11 @@ void sendPendingAck() {
     appleMedia.resend();
     pendingLyricsStatus = String("ML,") + (musicLyrics ? 1 : 0);
     pendingMediaStatus = String("AMC,") + appleMedia.controlMask();
+    {                                                  // v7.12.20 背景图已有清单：手机据此增量补传
+      String bgList = bgListMsg();
+      txChar->setValue((uint8_t *)bgList.c_str(), bgList.length());
+      txChar->notify();
+    }
   }
   if (pendingLyricsStatus.length()) { txChar->setValue((uint8_t *)pendingLyricsStatus.c_str(), pendingLyricsStatus.length()); txChar->notify(); pendingLyricsStatus = ""; }
   if (pendingMediaStatus.length()) { txChar->setValue((uint8_t *)pendingMediaStatus.c_str(), pendingMediaStatus.length()); txChar->notify(); pendingMediaStatus = ""; }
@@ -71,6 +76,17 @@ void sendPendingAck() {
     txChar->setValue((uint8_t *)pendingEvt.c_str(), pendingEvt.length());
     txChar->notify();
     pendingEvt = "";
+  }
+  if (pendingBgReq.length()) {                        // v7.12.18 背景图补货请求 "T,BG,<槽位>"
+    txChar->setValue((uint8_t *)pendingBgReq.c_str(), pendingBgReq.length());
+    txChar->notify();
+    pendingBgReq = "";
+  }
+  if (bgListDirty) {                                  // v7.12.22 手机查询（#BGL?）后重发一次已有清单
+    String bgList = bgListMsg();
+    txChar->setValue((uint8_t *)bgList.c_str(), bgList.length());
+    txChar->notify();
+    bgListDirty = false;
   }
   if(pendingGStreamStatus.length()) {
     txChar->setValue((uint8_t*)pendingGStreamStatus.c_str(),pendingGStreamStatus.length());txChar->notify();pendingGStreamStatus="";

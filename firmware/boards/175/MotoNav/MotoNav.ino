@@ -18,6 +18,7 @@
 #include "src/pages/HomePage.h"
 #include "src/pages/PairingPage.h"
 #include "src/pages/ArrivalAnimation.h"
+#include "src/pages/MusicBackground.h"
 #include "src/pages/IncomingCall.h"
 #include "src/pages/WeatherPage.h"
 #include "src/pages/PageNavigation.h"
@@ -110,6 +111,8 @@ void setup() {
   drawWaiting(WAIT_NOLINK);
   flushSync();
   needFlush = false;
+
+  bgBegin();                                   // v7.12.16 音乐页背景图：挂 FAT + 分配解码缓冲
 
 #if FPS_SELFTEST
   runFpsSelfTest();

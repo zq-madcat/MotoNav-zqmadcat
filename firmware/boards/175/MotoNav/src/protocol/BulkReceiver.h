@@ -3,6 +3,7 @@
 // 'M' 类型 编号 总片数(2) 片序号(2) 总字节(4) 偏移(4) + 数据
 void handleBulk(const uint8_t *d, int n) {
   if (n < 15) return;
+  if (d[1] == BG_BULK_TYPE) { bgBulkReceive(d, n); return; }   // v7.12.18 音乐页背景图
   int type = d[1], id = d[2];
   int parts = d[3] | (d[4] << 8), seq = d[5] | (d[6] << 8);
   uint32_t total = (uint32_t)rd32(d + 7), off = (uint32_t)rd32(d + 11);

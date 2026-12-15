@@ -57,12 +57,17 @@ void touchPoll() {
   uint8_t n = touch.getPoint(x, y, 1);
   if (!controlTouchGate(n > 0, now)) return;
   if (n > 0) {
+    bgIdleAt = now;                                     // v7.12.16 任何触摸都重置屏保计时
+    if (bgShowing && !touchDown) {                      // 屏保中：这一下只负责唤醒，不触发任何操作
+      bgLeave();
+      touchEat = true;
+    }
     if (!touchDown) {
       touchDown = true;
       touchHoldAt = now;
       touchX0 = touchX1 = x[0]; touchY0 = touchY1 = y[0];
       pendingEvt = "T,P," + String(x[0]) + "," + String(y[0]);
-      if (page == 2 && !callOn && !pairOn) { musicPressed = musicButtonAt(x[0], y[0]); musicDirty = true; }
+      if (page == 2 && !callOn && !pairOn && !touchEat) { musicPressed = musicButtonAt(x[0], y[0]); musicDirty = true; }
       if (fxOn && !callOn) { stopArriveFx(); touchEat = true; }          // v7.1 点一下结束到达特效
     }
     touchX1 = x[0]; touchY1 = y[0];

@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.14-pages.175c.13"   // v7.12.14：音乐页点击区放大到全屏，上下划切歌不变
+#define FW_VERSION "v7.12.22-pages.175c.21"   // v7.12.22：#BGD 一次清多个槽 + #BGL? 查询清单（修复对账卡在 4/20 的问题）
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;
