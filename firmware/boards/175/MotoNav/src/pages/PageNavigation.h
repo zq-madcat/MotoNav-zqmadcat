@@ -11,6 +11,8 @@ float gDisplayScale(){return gScaleIndex==0?0.5f:gScaleIndex==1?1.0f:2.0f;}
 void drawGInstrument() {
   gfx->fillScreen(C_BLACK);onWaitScreen=false;frameIsMap=false;
   printCentered("G ESTIMATE",CX,42,3,C_CYAN);
+  printCentered("HOLD TOP: ZERO",CX,70,1,C_GREY);   // v7.12.25：上半屏长按 600ms = 手动归零
+
   const int cy=222,radius=110;const float scale=gDisplayScale();
   gfx->drawCircle(CX,cy,radius,0x630c);gfx->drawCircle(CX,cy,radius/2,0x4208);
   gfx->drawFastHLine(CX-radius,cy,2*radius+1,0x4208);
@@ -390,8 +392,14 @@ void dragAbort() {
 }
 
 // 将触摸点换算到画布坐标，按钮使用较大的点按范围。
-void gInstrumentTap(int x,int y) {
+// v7.12.25：上半屏（y<200）长按 ≥600ms = 手动归零（当前姿态记为 0°）；下半屏底部左半换量程、右半清峰值。
+void gInstrumentTap(int x,int y,unsigned long holdMs=0) {
   float dx=x-CX,dy=y-CX;touchVectorToCanvas(dx,dy);x=lroundf(CX+dx);y=lroundf(CX+dy);
+  if(y<200) {
+    if(holdMs<600)return;
+    if(gEstimator.tare()){gOutput.lean=0;drawGInstrument();}
+    return;
+  }
   if(y<360||y>414)return;
   if(x<CX)gScaleIndex=(gScaleIndex+1)%3;else gOutput.clear();
   drawGInstrument();

@@ -34,6 +34,8 @@ struct Estimator {
   Vec bodyUp{};float lean=0;
   void resetQuiet(){stable=0;meanA={};meanW={};gyroM2=0;quietSeconds=0;}
   void reset(){initialized=false;available=false;lean=0;resetQuiet();}
+  // v7.12.25 手动一键归零：把此刻的重力方向当车体竖直（当前姿态记为 0°），压弯/歪停时也能用。
+  bool tare(){if(!initialized||!mount.valid)return false;bodyUp=up;lean=0;resetQuiet();return true;}
   // Require three seconds of quiet samples before startup or explicit calibration.
   bool stationary(Vec a,Vec w){
     // Factory gyro zero can be several dps; quiet means stable, not numerically zero.

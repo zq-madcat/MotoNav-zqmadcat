@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.24-pages.175c.23"   // v7.12.24：G 仪表支持行驶中热初始化（不停车也能出倾角数据；停车静止 3 秒仍校正）
+#define FW_VERSION "v7.12.25-pages.175c.24"   // v7.12.25：G 页手动一键归零（上半屏长按 600ms，把当前姿态记为 0°，不依赖手机静止状态）
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;

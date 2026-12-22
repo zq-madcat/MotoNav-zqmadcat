@@ -330,6 +330,16 @@ v7.12.23 实测发现：**行驶中打开 G 页拿不到倾角**——`Estimator
   俯仰（加速/刹车）不影响侧倾投影。
 - 版本号 `v7.12.24-pages.175c.23`；`GInstrumentMathTest` 补充热初始化断言。
 
+### v7.12.25 —— G 页手动一键归零（当前版本）
+
+- 交互：G 页**上半屏（画布 y<200）长按 ≥600ms** = 归零——把当前重力方向记为车体竖直（此刻姿态 = 0°），
+  `LEAN` 立即显示 `R 0`、指针回顶部；轻点不生效（防骑行误触）。顶部一行小字 `HOLD TOP: ZERO` 作提示。
+  只归零当前零点，**不清 MAX 峰值**（峰值仍点下方 `CLEAR` 右半边清）。
+- 实现：`Estimator::tare()`（`GInstrumentMath.h`）：`bodyUp = up; lean = 0; resetQuiet();`，不依赖手机 `#GM` 静止状态，
+  也不等 3 秒静止校正；`gInstrumentTap(x,y,holdMs=0)`（`PageNavigation.h`）加按住时长判断，`IncomingCall.h` 松手处传入 `heldFor`。
+- 说明：tare 后的零点就是「按下的那一刻姿态」；之后若再停车静止 3 秒，原静止校正仍会把零点校回重力方向（两者在扶直时一致）。
+- 版本号 `v7.12.25-pages.175c.24`；`GInstrumentMathTest` / `FixedPagesTest` 补 tare 断言。
+
 ---
 
 ## 构建

@@ -117,6 +117,11 @@ int main(){
   gOutput.update(1050,true,0.25f,0.5f,12.0f);text.clear();drawGInstrument();
   assert(has("LEAN R12  MAX L33"));
   gInstrumentTap(146,86);assert(gOutput.leanMax==0&&gOutput.lean==0);
+  // v7.12.25 手动归零：上半屏长按 >=600ms 才生效（轻点不算），把当前姿态记为 0°。
+  gEstimator.mount.valid=true;gEstimator.initialized=true;gEstimator.up={0,0.5f,0.8660254f};
+  reset(3);gOutput.update(2000,true,0.25f,0.5f,30.0f);
+  gInstrumentTap(233,366,300);assert(fabsf(gOutput.lean-30.0f)<0.01f);
+  gInstrumentTap(233,366,650);assert(gOutput.lean==0&&fabsf(gEstimator.lean)<0.001f&&fabsf(gEstimator.bodyUp.y-0.5f)<0.001f);
   gOutput.update(100,false,0,0);gState=5;text.clear();drawGInstrument();assert(has("G DATA UNAVAILABLE"));
 
   // v7.12.10-pages.175c.9：G 仪表页提示点——右侧两个纵向点（下点高亮，G 在首页下方），

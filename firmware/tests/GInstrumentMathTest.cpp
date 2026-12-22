@@ -54,6 +54,14 @@ int main(){
   assert(hot.available&&fabsf(hot.lean*57.2957795f-30.0f)<1.5f);
   for(int i=0;i<56*4;i++)hot.sample({0,0.5f,0.8660254f},{0.2f,0,0},1.f/56,Motion::Stopped);
   assert(hot.available&&fabsf(hot.lean)<0.02f);
+  // v7.12.25 手动归零：倾斜 30° 中 tare 后当前读数为 0°；滚回直立后显示 -30°（零点就是 tare 那一刻的姿态）。
+  Estimator zero;assert(makeMount({0,0,1},{},1,0,zero.mount));
+  for(int i=0;i<168;i++)zero.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Stopped);
+  for(int i=1;i<=56;i++){float a=i*(30.0f/56)*0.01745329252f;zero.sample({0,sinf(a),cosf(a)},{30.2f,0,0},1.f/56,Motion::Moving);}
+  assert(zero.available&&fabsf(zero.lean*57.2957795f-30.0f)<1.5f);
+  assert(zero.tare()&&fabsf(zero.lean)<0.0001f);
+  for(int i=0;i<56;i++)zero.sample({0,0,1},{-29.8f,0,0},1.f/56,Motion::Moving);
+  assert(zero.available&&fabsf(zero.lean*57.2957795f+30.0f)<1.5f);
   // A new startup on the side stand initializes from current gravity, not saved up.
   e.reset();for(int i=0;i<168;i++)e.sample({0,0.5f,0.8660254f},{0.4f,0,0},1.f/56,Motion::Stopped);
   assert(e.available&&fabsf(e.longitudinal)<0.005f&&fabsf(e.runtimeBias.x-0.4f)<0.001f);

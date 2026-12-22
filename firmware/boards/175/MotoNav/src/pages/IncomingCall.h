@@ -34,7 +34,7 @@ int16_t touchX0 = 0, touchY0 = 0, touchX1 = 0, touchY1 = 0;
 void dragMove(int dx, int dy, unsigned long now);   // v5.5 跟手换页
 int musicButtonAt(int x, int y);
 void musicTap(int x, int y);
-void gInstrumentTap(int x,int y);
+void gInstrumentTap(int x,int y,unsigned long holdMs);
 void dragEnd();
 void dragAbort();
 
@@ -81,7 +81,7 @@ void touchPoll() {
     if (callOn || pairOn || touchEat || fxOn) dragAbort();
     else {
       if (page == 2 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36 && heldFor < MUSIC_TAP_HOLD) musicTap(touchX0, touchY0);
-      if (page == 3 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) gInstrumentTap(touchX0,touchY0);
+      if (page == 3 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) gInstrumentTap(touchX0,touchY0,heldFor);
       if (page == 1 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) weatherTap();
       dragEnd();
     }
