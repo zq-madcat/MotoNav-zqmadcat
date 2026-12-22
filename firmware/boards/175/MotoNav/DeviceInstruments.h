@@ -232,7 +232,10 @@ void gInstrumentTick(bool active){
   const bool visible=page==3&&!deviceControls.asleep;
   const GInstrument::Motion motion=gCurrentMotion();
   const bool calibrationAllowed=motion!=GInstrument::Motion::Moving;
-  const bool autoWaiting=gAutoMount.poll(visible,recording,motion);
+  // v7.12.32：已校准过挂载（NVS 有 gmount2）就不再每次进 G 页自动重校——之前 gCalibration=true 会把
+  // Estimator 的 0.5s 快速初始化整段跳过，手持震动时永远卡在 KEEP STILL。只有还没挂载（mount 无效）才自动校准。
+  // 漂移靠停车 3 秒静止校正 / 手动长按归零接管；重装换角度走手机 App 的 GC 校准入口。
+  const bool autoWaiting=gAutoMount.poll(visible,recording,motion)&&!gEstimator.mount.valid;
   if(gCalibration&&((gCalibrationAuto&&(!calibrationAllowed||(!visible&&!recording)))||(!gCalibrationAuto&&!calibrationAllowed))) {
     gCalibration=false;gQuiet.active=false;gState=gCalibrationAuto?(gEstimator.mount.valid?1:0):4;
     gCalibrationAuto=false;gEstimator.reset();pendingInstrumentStatus=gInstrumentStatus();

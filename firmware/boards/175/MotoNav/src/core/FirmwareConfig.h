@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.31-pages.175c.30"   // v7.12.31：手动归零同时把 up 对齐到低通加速度，G 点（黄点）真正回中心并保持
+#define FW_VERSION "v7.12.32-pages.175c.31"   // v7.12.32：已校准挂载不再每次进 G 页自动重校（手持也能 0.5s 快速初始化）
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;

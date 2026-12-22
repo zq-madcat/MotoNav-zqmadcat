@@ -404,6 +404,17 @@ v7.12.23 实测发现：**行驶中打开 G 页拿不到倾角**——`Estimator
   再 `bodyUp = up` → `linear = a − up` 的稳态归零，黄点回中心并在静止时保持（怠速振动仍会有小抖动，属实测噪声）。
 - 版本号 `v7.12.31-pages.175c.30`；`GInstrumentMathTest` 加「up 漂移 → 点偏 → tare → 点回中」断言。
 
+### v7.12.32 —— 已校准挂载不再每次进 G 页自动重校（方案 1，当前版本）
+
+- 现象：手持圆屏进 G 页一直 `KEEP STILL - CALIBRATING` 初始化不了；放桌面 3 秒才行，之后长按归零可用。
+- 根因：每次进入 G 页（`visible` 或 `streaming` 由假变真）`AutoMount.poll()` 返回真 → `gInstrumentTick` 自动发起挂载校准
+  （`gCalibration=true`）；校准期间 `gInstrumentSample` 跳过 `gEstimator.sample()`，所以 v7.12.30 的 0.5 秒快速初始化（与 `tare()` 同源）根本没机会跑；
+  `CalibrationWindow` 要 3 秒均值稳定，手持抖动过不了。
+- 改动（`DeviceInstruments.h` 一行）：`autoWaiting = gAutoMount.poll(visible,recording,motion) && !gEstimator.mount.valid;`
+  —— 只有从未校准挂载（NVS 无 `gmount2`）才自动校准；已有挂载直接走 0.5 秒快速初始化。
+- 漂移由停车 3 秒静止校正 / 手动长按归零接管（静止校正里仍会重算 `mount.forward`）；重新校准走手机 App 的 GC 入口。
+- 版本号 `v7.12.32-pages.175c.31`。
+
 ---
 
 ## 构建
