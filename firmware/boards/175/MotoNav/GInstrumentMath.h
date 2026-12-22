@@ -29,8 +29,11 @@ struct Estimator {
   Mount mount{};Vec runtimeBias{},up{},meanA{},meanW{},firstA{},firstW{};int stable=0;float gyroM2=0;
   float quietSeconds=0;
   bool initialized=false,available=false;float lateral=0,longitudinal=0;
+  // v7.12.23 压弯倾角：bodyUp 是车体竖直轴（静止观察到的重力方向，传感器坐标，不随压弯改变），
+  // 当前重力 up 在车体右轴上的投影取反正弦即侧倾角；lean 正 = 向右压，弧度。
+  Vec bodyUp{};float lean=0;
   void resetQuiet(){stable=0;meanA={};meanW={};gyroM2=0;quietSeconds=0;}
-  void reset(){initialized=false;available=false;resetQuiet();}
+  void reset(){initialized=false;available=false;lean=0;resetQuiet();}
   // Require three seconds of quiet samples before startup or explicit calibration.
   bool stationary(Vec a,Vec w){
     // Factory gyro zero can be several dps; quiet means stable, not numerically zero.
@@ -51,7 +54,7 @@ struct Estimator {
       if(motion!=Motion::Stopped){resetQuiet();return;}
       bool quiet=stationary(a,w);if(stable>0)quietSeconds+=dt;
       if(!quiet||quietSeconds<3-0.0001f)return;
-      up=unit(meanA);runtimeBias=meanW;initialized=true;resetQuiet();
+      up=unit(meanA);runtimeBias=meanW;initialized=true;bodyUp=up;resetQuiet();
     }
     Vec omega=mul(add(w,mul(runtimeBias,-1)),0.01745329252f);
     up=unit(add(up,mul(cross(omega,up),-dt)));
@@ -60,7 +63,7 @@ struct Estimator {
       bool quiet=stationary(a,w);
       if(stable>0)quietSeconds+=dt;
       if(quiet&&quietSeconds>=3) {
-        runtimeBias=meanW;up=unit(meanA);Mount adjusted;
+        runtimeBias=meanW;up=unit(meanA);bodyUp=up;Mount adjusted;
         if(mount.valid&&makeMount(up,meanW,mount.ref,mount.angle,adjusted))mount=adjusted;
         resetQuiet();
       }
@@ -70,6 +73,11 @@ struct Estimator {
     f=unit(f);Vec right=unit(cross(f,up));
     Vec linear=add(a,mul(up,-1));
     lateral=dot(linear,right);longitudinal=dot(linear,f);available=true;
+    // 侧倾角：车体竖直轴固定，向右压 θ 时重力 up 在车体右轴（forward × bodyUp）上的分量 = -sin(θ)，
+    // 所以取负号让「向右压为正」。俯仰不影响这个投影；停车重新观测会把 bodyUp 归零。
+    Vec bodyRight=unit(cross(mount.forward,bodyUp));
+    float side=-dot(up,bodyRight);
+    lean=asinf(side>1?1:side<-1?-1:side);
   }
 };
 }

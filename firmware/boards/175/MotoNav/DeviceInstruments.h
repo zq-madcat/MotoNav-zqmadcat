@@ -259,7 +259,7 @@ void gInstrumentTick(bool active){
     }
   }
   bool valid=gSensorPresent&&gSampling&&!gCalibration&&gEstimator.available&&uint32_t(now-gDataAt)<=250&&!gSaturated;
-  if(active&&gOutput.update(now,valid,gEstimator.lateral,gEstimator.longitudinal)&&recording) {
+  if(active&&gOutput.update(now,valid,gEstimator.lateral,gEstimator.longitudinal,gEstimator.lean*57.2957795f)&&recording) {
     uint8_t flags=(valid?1:0)|(gCalibration?2:0)|(gSaturated?4:0)|(!valid&&!gCalibration&&gSensorPresent&&!gEstimator.initialized?8:0)|(gState==5?16:0);
     gStream.frame(gStream.bytes,flags,now,valid?GInstrument::Output::milli(gOutput.lateral):0,valid?GInstrument::Output::milli(gOutput.longitudinal):0);gStream.pending=true;
   }

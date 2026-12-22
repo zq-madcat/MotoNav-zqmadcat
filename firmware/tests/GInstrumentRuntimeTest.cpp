@@ -70,4 +70,11 @@ int main(){
  Output o;assert(o.update(0,true,0.25f,0.5f));assert(!o.update(49,true,1,1));assert(o.update(50,true,-0.75f,-0.6f));
  assert(o.accel==0.5f&&o.brake==0.6f&&o.left==0.75f&&o.right==0.25f);
  assert(o.update(100,false,0,0));assert(!o.valid&&o.count==3);o.clear();assert(o.count==0&&o.accel==0);
+ // v7.12.23 压弯倾角：当前值每帧刷新，峰值保留绝对值最大的一次（带符号），clear 一并清零。
+ Output l;assert(l.update(0,true,0.1f,-0.2f,-25.0f));assert(fabsf(l.lean+25.0f)<0.01f&&fabsf(l.leanMax+25.0f)<0.01f);
+ assert(l.update(50,true,0.1f,-0.2f,12.0f));assert(fabsf(l.lean-12.0f)<0.01f&&fabsf(l.leanMax+25.0f)<0.01f);
+ assert(l.update(100,true,0.1f,-0.2f,42.0f));assert(fabsf(l.leanMax-42.0f)<0.01f);
+ assert(l.update(150,true,0.1f,-0.2f,-55.0f));assert(fabsf(l.leanMax+55.0f)<0.01f);
+ assert(l.update(200,false,0,0,9.0f));assert(fabsf(l.leanMax+55.0f)<0.01f);
+ l.clear();assert(l.lean==0&&l.leanMax==0);
 }

@@ -28,6 +28,16 @@ void drawGInstrument() {
     if(previous)gfx->drawLine(oldX,oldY,x,y,white);
     oldX=x;oldY=y;previous=true;
   }
+  // v7.12.23 压弯倾角：圆盘外圈一根指针随侧倾转动（向右压向右转，70° 封顶），>=25° 变橙、>=40° 变红。
+  if(gOutput.valid) {
+    float ad=constrain(gOutput.lean,-70.0f,70.0f);
+    float ar=ad*0.01745329252f;
+    int ax0=lroundf(CX+sinf(ar)*86),ay0=lroundf(cy-cosf(ar)*86);
+    int ax1=lroundf(CX+sinf(ar)*106),ay1=lroundf(cy-cosf(ar)*106);
+    uint16_t lc=fabsf(ad)>=40?C_RED:fabsf(ad)>=25?C_ORANGE:C_YELLOW;
+    gfx->drawLine(ax0,ay0,ax1,ay1,lc);gfx->drawLine(ax0+1,ay0,ax1+1,ay1,lc);
+    aaDisc(ax1,ay1,3,lc);
+  }
   char label[40];
   snprintf(label,sizeof(label),"ACCEL %.2fg",gOutput.accel);printCentered(label,CX,82,2,C_WHITE);
   snprintf(label,sizeof(label),"BRAKE %.2fg",gOutput.brake);printCentered(label,CX,346,2,C_WHITE);
@@ -38,8 +48,12 @@ void drawGInstrument() {
   snprintf(label,sizeof(label),"SCALE %.1fg       CLEAR",scale);printCentered(label,CX,376,2,C_GREY);
   if(gOutput.valid) {
     int x,y;point(gOutput.lateral,gOutput.longitudinal,x,y);aaDisc(x,y,7,C_YELLOW);
-    snprintf(label,sizeof(label),"LAT %+.2f LONG %+.2fg",gOutput.lateral,gOutput.longitudinal);
-    printCentered(label,CX,405,2,C_WHITE);
+    // v7.12.23 底部一行改为压弯倾角：当前角度 + 本次清零前最大峰值（正=右压 R，负=左压 L）。
+    snprintf(label,sizeof(label),"LEAN %c%2d  MAX %c%2d",
+      gOutput.lean<0?'L':'R',(int)lroundf(fabsf(gOutput.lean)),
+      gOutput.leanMax<0?'L':'R',(int)lroundf(fabsf(gOutput.leanMax)));
+    uint16_t lc=fabsf(gOutput.lean)>=40?C_RED:fabsf(gOutput.lean)>=25?C_ORANGE:C_YELLOW;
+    printCentered(label,CX,405,2,lc);
   }else {
     const char *label=gState==0?"CALIBRATE IN APP":gState==3?"KEEP STILL - CALIBRATING":
       gState==1?"WAITING FOR STATIONARY":gState==4?"CALIBRATION REJECTED":"G DATA UNAVAILABLE";

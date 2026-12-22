@@ -121,13 +121,16 @@ struct Output {
   struct Point {uint32_t at=0;float lateral=0,longitudinal=0;bool valid=false;};
   Point trail[100];unsigned head=0,count=0;uint32_t at=0;bool sampled=false,valid=false;
   float lateral=0,longitudinal=0,accel=0,brake=0,left=0,right=0;
-  void clear(){head=count=0;accel=brake=left=right=0;}
-  bool update(uint32_t now,bool available,float x,float y) {
+  // v7.12.23 压弯倾角（度）：lean 当前姿态，leanMax 本程峰值（带符号，正 = 右压）；clear() 一并清零。
+  float lean=0,leanMax=0;
+  void clear(){head=count=0;accel=brake=left=right=0;lean=leanMax=0;}
+  bool update(uint32_t now,bool available,float x,float y,float leanDeg=0) {
     if(sampled&&uint32_t(now-at)<50)return false;
     sampled=true;at=now;valid=available;
     if(valid) {
       lateral=x;longitudinal=y;
       accel=fmaxf(accel,y);brake=fmaxf(brake,-y);left=fmaxf(left,-x);right=fmaxf(right,x);
+      lean=leanDeg;if(fabsf(leanDeg)>fabsf(leanMax))leanMax=leanDeg;
     }
     trail[head]={now,x,y,valid};head=(head+1)%100;if(count<100)++count;
     return true;

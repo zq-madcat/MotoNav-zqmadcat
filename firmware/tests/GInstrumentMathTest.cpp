@@ -32,6 +32,18 @@ int main(){
   }
   for(int i=0;i<56*5;i++)e.sample({0,0.5f,0.8660254f},{0.2f,0,0},1.f/56,Motion::Stopped);
   assert(e.available&&fabsf(e.lateral)<0.01f&&fabsf(e.longitudinal)<0.01f);
+  // v7.12.23 压弯倾角：直立静止为 0；绕前向轴滚 30° 读数为 +30°（约定正 = 右压）；
+  // 再次静止观测（等红灯/停车 3 秒）把车体竖直轴换成当前姿态，倾角归零。
+  Estimator roll;assert(makeMount({0,0,1},{},1,0,roll.mount));
+  for(int i=0;i<168;i++)roll.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Stopped);
+  assert(roll.available&&fabsf(roll.lean)<0.001f);
+  for(int i=1;i<=56;i++){
+    float a=i*(30.0f/56)*0.01745329252f;
+    roll.sample({0,sinf(a),cosf(a)},{30.2f,0,0},1.f/56,Motion::Unknown);
+  }
+  assert(roll.available&&fabsf(roll.lean*57.2957795f-30.0f)<1.5f);
+  for(int i=0;i<56*4;i++)roll.sample({0,0.5f,0.8660254f},{0.2f,0,0},1.f/56,Motion::Stopped);
+  assert(roll.available&&fabsf(roll.lean)<0.02f);
   // A new startup on the side stand initializes from current gravity, not saved up.
   e.reset();for(int i=0;i<168;i++)e.sample({0,0.5f,0.8660254f},{0.4f,0,0},1.f/56,Motion::Stopped);
   assert(e.available&&fabsf(e.longitudinal)<0.005f&&fabsf(e.runtimeBias.x-0.4f)<0.001f);

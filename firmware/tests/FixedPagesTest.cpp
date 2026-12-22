@@ -111,6 +111,12 @@ int main(){
   assert(has("ACCEL 0.50g")&&has("R 0.25"));
   unsigned before=gScaleIndex;gInstrumentTap(316,86);assert(gScaleIndex==(before+1)%3);
   gInstrumentTap(146,86);assert(gOutput.count==0&&gOutput.accel==0);
+  // v7.12.23 压弯倾角：底部一行 LEAN 当前/MAX 峰值（L=左压 R=右压），点 CLEAR 连峰值一起清。
+  reset(3);gOutput.update(1000,true,0.25f,0.5f,-33.0f);text.clear();drawGInstrument();
+  assert(has("LEAN L33  MAX L33"));
+  gOutput.update(1050,true,0.25f,0.5f,12.0f);text.clear();drawGInstrument();
+  assert(has("LEAN R12  MAX L33"));
+  gInstrumentTap(146,86);assert(gOutput.leanMax==0&&gOutput.lean==0);
   gOutput.update(100,false,0,0);gState=5;text.clear();drawGInstrument();assert(has("G DATA UNAVAILABLE"));
 
   // v7.12.10-pages.175c.9：G 仪表页提示点——右侧两个纵向点（下点高亮，G 在首页下方），

@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.22-pages.175c.21"   // v7.12.22：#BGD 一次清多个槽 + #BGL? 查询清单（修复对账卡在 4/20 的问题）
+#define FW_VERSION "v7.12.23-pages.175c.22"   // v7.12.23：G 仪表页加压弯倾角（外圈指针 + LEAN/MAX 一行，点 CLEAR 连峰值一起清）
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;
