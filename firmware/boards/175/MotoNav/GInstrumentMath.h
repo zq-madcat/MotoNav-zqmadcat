@@ -96,7 +96,9 @@ struct Estimator {
     up=unit(add(up,mul(cross(omega,up),-dt)));
     // Only an independent stop observation may turn acceleration into a gravity reference.
     // v7.12.30 B：不再用瞬时 |omega|<0.03 当入场条件（震动瞬时角速度会把它挡掉），由 stationary 的均值判据把关。
-    if(motion==Motion::Stopped) {
+    // v7.12.34：Unknown（未连手机/App 不在前台）也当作非行驶，允许静止校正——否则手持/桌面晃动后 up 漂移永远回不来；
+    // 只有行驶中(Moving)禁止，保护压弯倾角与 G 值不被持续加速度污染。
+    if(motion!=Motion::Moving) {
       bool quiet=stationary(a,w);
       if(stable>0)quietSeconds+=dt;
       if(quiet&&quietSeconds>=3-0.0001f) {

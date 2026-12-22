@@ -13,8 +13,8 @@ int main() {
   e.up=unit({0.02f,0,1});
   for(int i=0;i<56*5;i++)e.sample({0,0,1},{},1.f/56,Motion::Stopped);
   assert(e.available&&fabsf(e.longitudinal)<0.01f);
-  // Unknown motion must not slowly fold even a small real force into gravity.
-  for(int i=0;i<56*60;i++)e.sample({0.005f,0,1},{},1.f/56,Motion::Unknown);
+  // v7.12.34：Unknown 视同非行驶（允许静止校正）；行驶中(Moving)仍不得把持续小力慢慢折进重力。
+  for(int i=0;i<56*60;i++)e.sample({0.005f,0,1},{},1.f/56,Motion::Moving);
   assert(e.available&&fabsf(e.longitudinal-0.005f)<0.0005f);
   // Lost attitude cannot be initialized from a constant force during motion or an unknown stop.
   for(Motion motion:{Motion::Moving,Motion::Unknown}) {
@@ -22,13 +22,13 @@ int main() {
     for(int i=0;i<56*5;i++)e.sample({0.2f,0,1},{},1.f/56,motion);
     assert(!e.initialized&&!e.available);
   }
-  // Replay the reported failure: 5 minutes of residual gyro bias, followed by a trusted stop.
+  // Replay the reported failure: 5 minutes of residual gyro bias while moving, followed by a trusted stop.
   for(int i=0;i<168;i++)e.sample({0,0,1},{},1.f/56,Motion::Stopped);
-  for(int i=0;i<56*300;i++)e.sample({0,0,1},{0.08f,0.08f,0.08f},1.f/56,Motion::Unknown);
+  for(int i=0;i<56*300;i++)e.sample({0,0,1},{0.08f,0.08f,0.08f},1.f/56,Motion::Moving);
   assert(fabsf(e.lateral)>0.1f||fabsf(e.longitudinal)>0.1f);
   for(int i=0;i<56*5;i++)e.sample({0,0,1},{0.08f,0.08f,0.08f},1.f/56,Motion::Stopped);
   assert(e.available&&fabsf(e.lateral)<0.01f&&fabsf(e.longitudinal)<0.01f);
-  for(Motion motion:{Motion::Moving,Motion::Unknown})for(float force:{0.05f,0.1f,0.2f,0.3f}) {
+  for(Motion motion:{Motion::Moving})for(float force:{0.05f,0.1f,0.2f,0.3f}) {
     Estimator t;assert(makeMount({0,0,1},{},1,0,t.mount));
     for(int i=0;i<168;i++)t.sample({0,0,1},{},1.f/56,Motion::Stopped);
     for(int i=1;i<=56;i++) {

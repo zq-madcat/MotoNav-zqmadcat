@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.33-pages.175c.32"   // v7.12.33：G 点量程档位改 0.25/0.5/1.0g 默认 0.5g（B 方案），胶囊文字同步
+#define FW_VERSION "v7.12.34-pages.175c.33"   // v7.12.34：Unknown（未连手机）也允许静止校正——手持晃动后放稳 3 秒黄点自动回中
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;
