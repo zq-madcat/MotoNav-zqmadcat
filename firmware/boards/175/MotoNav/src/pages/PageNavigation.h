@@ -6,8 +6,10 @@
 extern GInstrument::Estimator gEstimator;
 extern GInstrument::Output gOutput;
 extern int gState;
-unsigned gScaleIndex=1;
-float gDisplayScale(){return gScaleIndex==0?0.5f:gScaleIndex==1?1.0f:2.0f;}
+// v7.12.33（B 方案）：G 点/轨迹量程档位改为 0.25 / 0.5 / 1.0 g，默认 0.5g——
+// 日常 0.1~0.3g 的加减速走盘半径的 20~60%（原 1.0g 默认只有 10~30%）；2.0g 档街道用不上，换成 0.25g 灵敏档。
+unsigned gScaleIndex=1;   // 0 = 0.25g，1 = 0.5g（默认），2 = 1.0g
+float gDisplayScale(){return gScaleIndex==0?0.25f:gScaleIndex==1?0.5f:1.0f;}
 static inline uint16_t leanColor(float deg){float a=fabsf(deg);return a>=40?C_RED:a>=25?C_ORANGE:C_YELLOW;}
 void drawGInstrument() {
   gfx->fillScreen(C_BLACK);onWaitScreen=false;frameIsMap=false;
@@ -65,7 +67,7 @@ void drawGInstrument() {
   // 操作胶囊：左=换量程 SCALE，右=清峰值 CLEAR（点击区 y 328..376）
   gfx->drawRoundRect(CX-149,338,144,22,11,0x630C);
   gfx->drawRoundRect(CX+5,338,144,22,11,0x630C);
-  snprintf(label,sizeof(label),"SCALE %.1fg",scale);printCentered(label,CX-77,341,2,0xC618);
+  printCentered(gScaleIndex==0?"SCALE 0.25g":gScaleIndex==1?"SCALE 0.5g":"SCALE 1.0g",CX-77,341,2,0xC618);
   printCentered("CLEAR",CX+77,341,2,0xC618);
 
   // v7.12.27 倾角改「水平仪气泡」：横向气泡管；v7.12.29 量程收紧为 ±45° 满格（B 方案）：
