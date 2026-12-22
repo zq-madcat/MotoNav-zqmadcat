@@ -108,15 +108,15 @@ void swipe(int dx,int dy,bool finish=true){
 bool has(const std::string& value){for(const auto& s:text)if(s.value==value)return true;return false;}
 int main(){
   reset(3);gOutput.update(0,true,0.25f,0.5f);gState=2;drawGInstrument();
-  assert(has("ACCEL 0.50g")&&has("R 0.25"));
-  unsigned before=gScaleIndex;gInstrumentTap(316,86);assert(gScaleIndex==(before+1)%3);
-  gInstrumentTap(146,86);assert(gOutput.count==0&&gOutput.accel==0);
-  // v7.12.23 压弯倾角：底部一行 LEAN 当前/MAX 峰值（L=左压 R=右压），点 CLEAR 连峰值一起清。
+  assert(has("ACCEL")&&has("0.50g")&&has("R 0.25"));
+  unsigned before=gScaleIndex;gInstrumentTap(316,116);assert(gScaleIndex==(before+1)%3);
+  gInstrumentTap(146,116);assert(gOutput.count==0&&gOutput.accel==0);
+  // v7.12.23 压弯倾角：大字当前角 + 小字 MAX 峰值（L=左压 R=右压），点 CLEAR 连峰值一起清。
   reset(3);gOutput.update(1000,true,0.25f,0.5f,-33.0f);text.clear();drawGInstrument();
-  assert(has("LEAN L33  MAX L33"));
+  assert(has("MAX L 33")&&has("L 33"));
   gOutput.update(1050,true,0.25f,0.5f,12.0f);text.clear();drawGInstrument();
-  assert(has("LEAN R12  MAX L33"));
-  gInstrumentTap(146,86);assert(gOutput.leanMax==0&&gOutput.lean==0);
+  assert(has("MAX L 33")&&has("R 12"));
+  gInstrumentTap(146,116);assert(gOutput.leanMax==0&&gOutput.lean==0);
   // v7.12.25 手动归零：上半屏长按 >=600ms 才生效（轻点不算），把当前姿态记为 0°。
   gEstimator.mount.valid=true;gEstimator.initialized=true;gEstimator.up={0,0.5f,0.8660254f};
   reset(3);gOutput.update(2000,true,0.25f,0.5f,30.0f);

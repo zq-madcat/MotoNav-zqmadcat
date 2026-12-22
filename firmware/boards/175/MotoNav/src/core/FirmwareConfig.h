@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.25-pages.175c.24"   // v7.12.25：G 页手动一键归零（上半屏长按 600ms，把当前姿态记为 0°，不依赖手机静止状态）
+#define FW_VERSION "v7.12.26-pages.175c.25"   // v7.12.26：G 页界面重做（带刻度的表盘、左右峰值指标、操作胶囊、倾角大字）
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;

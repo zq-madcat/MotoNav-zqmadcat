@@ -8,15 +8,37 @@ extern GInstrument::Output gOutput;
 extern int gState;
 unsigned gScaleIndex=1;
 float gDisplayScale(){return gScaleIndex==0?0.5f:gScaleIndex==1?1.0f:2.0f;}
+static inline uint16_t leanColor(float deg){float a=fabsf(deg);return a>=40?C_RED:a>=25?C_ORANGE:C_YELLOW;}
 void drawGInstrument() {
   gfx->fillScreen(C_BLACK);onWaitScreen=false;frameIsMap=false;
-  printCentered("G ESTIMATE",CX,42,3,C_CYAN);
-  printCentered("HOLD TOP: ZERO",CX,70,1,C_GREY);   // v7.12.25：上半屏长按 600ms = 手动归零
-
   const int cy=222,radius=110;const float scale=gDisplayScale();
-  gfx->drawCircle(CX,cy,radius,0x630c);gfx->drawCircle(CX,cy,radius/2,0x4208);
-  gfx->drawFastHLine(CX-radius,cy,2*radius+1,0x4208);
-  gfx->drawFastVLine(CX,cy-radius,2*radius+1,0x4208);
+  char label[40];
+
+  // v7.12.26 版面重做：标题/提示 → 左右峰值指标 → 圆形表盘（刻度/轨迹/倾角指针）→ 操作胶囊 → 倾角大字。
+  printCentered("G METER",CX,24,2,C_CYAN);
+  gfx->drawFastHLine(CX-113,31,58,0x3186);gfx->drawFastHLine(CX+55,31,58,0x3186);
+  printCentered("HOLD TOP: ZERO",CX,46,1,C_GREY);   // 上半屏长按 600ms = 手动归零
+  printCentered("ACCEL",100,60,1,C_GREY);
+  snprintf(label,sizeof(label),"%.2fg",gOutput.accel);printCentered(label,100,72,2,C_WHITE);
+  printCentered("BRAKE",366,60,1,C_GREY);
+  snprintf(label,sizeof(label),"%.2fg",gOutput.brake);printCentered(label,366,72,2,C_WHITE);
+
+  // 表盘：外环 + 每 10° 刻度（30° 主刻度）+ 内参考环 + 参考点线圈 + 淡十字
+  gfx->drawCircle(CX,cy,radius,0x5AEB);
+  gfx->drawCircle(CX,cy,radius-6,0x2124);
+  for(int a=0;a<360;a+=10) {
+    float ar=a*0.01745329252f;float sn=sinf(ar),cs=cosf(ar);
+    const bool major=(a%30)==0;
+    const int ri=major?radius-7:radius-3;
+    gfx->drawLine(lroundf(CX+sn*ri),lroundf(cy-cs*ri),lroundf(CX+sn*radius),lroundf(cy-cs*radius),major?0x6B6D:0x39E7);
+  }
+  for(int a=0;a<360;a+=12) {
+    float ar=a*0.01745329252f;
+    gfx->drawPixel(lroundf(CX+sinf(ar)*55),lroundf(cy-cosf(ar)*55),0x2945);
+  }
+  gfx->drawFastHLine(CX-94,cy,189,0x18E3);gfx->drawFastVLine(CX,cy-94,189,0x18E3);
+
+  // 轨迹（5 秒白线渐隐）
   auto point=[&](float x,float y,int &px,int &py){
     float length=sqrtf(x*x+y*y);float k=length>scale?scale/length:1;
     px=lroundf(CX+x*k*(radius-6)/scale);py=lroundf(cy-y*k*(radius-6)/scale);
@@ -30,36 +52,43 @@ void drawGInstrument() {
     if(previous)gfx->drawLine(oldX,oldY,x,y,white);
     oldX=x;oldY=y;previous=true;
   }
-  // v7.12.23 压弯倾角：圆盘外圈一根指针随侧倾转动（向右压向右转，70° 封顶），>=25° 变橙、>=40° 变红。
+  // 压弯倾角指针（外圈弧段，右压右转，±70° 封顶；>=25° 橙、>=40° 红）与当前点（黄点带光晕）
   if(gOutput.valid) {
     float ad=constrain(gOutput.lean,-70.0f,70.0f);
     float ar=ad*0.01745329252f;
-    int ax0=lroundf(CX+sinf(ar)*86),ay0=lroundf(cy-cosf(ar)*86);
-    int ax1=lroundf(CX+sinf(ar)*106),ay1=lroundf(cy-cosf(ar)*106);
-    uint16_t lc=fabsf(ad)>=40?C_RED:fabsf(ad)>=25?C_ORANGE:C_YELLOW;
-    gfx->drawLine(ax0,ay0,ax1,ay1,lc);gfx->drawLine(ax0+1,ay0,ax1+1,ay1,lc);
-    aaDisc(ax1,ay1,3,lc);
+    float sn=sinf(ar),cs=cosf(ar);
+    uint16_t lc=leanColor(gOutput.lean);
+    int ix0=lroundf(CX+sn*80),iy0=lroundf(cy-cs*80),ix1=lroundf(CX+sn*105),iy1=lroundf(cy-cs*105);
+    gfx->drawLine(ix0,iy0,ix1,iy1,lc);gfx->drawLine(ix0+1,iy0,ix1+1,iy1,lc);
+    aaDisc(CX+sn*105.0f,cy-cs*105.0f,4,lc);
+    aaDisc(CX+sn*80.0f,cy-cs*80.0f,2,lc);
+    int x,y;point(gOutput.lateral,gOutput.longitudinal,x,y);
+    aaDisc(x,y,10,0x4208);aaDisc(x,y,6,C_YELLOW);aaDisc(x,y,2,C_WHITE);
   }
-  char label[40];
-  snprintf(label,sizeof(label),"ACCEL %.2fg",gOutput.accel);printCentered(label,CX,82,2,C_WHITE);
-  snprintf(label,sizeof(label),"BRAKE %.2fg",gOutput.brake);printCentered(label,CX,346,2,C_WHITE);
+  // 左右加速度峰值（保持单行，右缘 <=431 给右侧分页点让位）
   snprintf(label,sizeof(label),"L %.2f",gOutput.left);printCentered(label,63,216,2,C_WHITE);
-  // v7.12.10-pages.175c.9：右侧峰值文字右边界收在 x=431，给右侧纵向分页点(x≥435)让位。
   snprintf(label,sizeof(label),"R %.2f",gOutput.right);
   { const int w=(int)strlen(label)*6*2; printCentered(label,431-w/2,216,2,C_WHITE); }
-  snprintf(label,sizeof(label),"SCALE %.1fg       CLEAR",scale);printCentered(label,CX,376,2,C_GREY);
+
+  // 操作胶囊：左=换量程 SCALE，右=清峰值 CLEAR（点击区 y 328..376）
+  gfx->drawRoundRect(CX-149,338,144,24,12,0x630C);
+  gfx->drawRoundRect(CX+5,338,144,24,12,0x630C);
+  snprintf(label,sizeof(label),"SCALE %.1fg",scale);printCentered(label,CX-77,342,2,0xC618);
+  printCentered("CLEAR",CX+77,342,2,0xC618);
+
+  // 倾角大字：当前角度（带度圈）+ 峰值 MAX
   if(gOutput.valid) {
-    int x,y;point(gOutput.lateral,gOutput.longitudinal,x,y);aaDisc(x,y,7,C_YELLOW);
-    // v7.12.23 底部一行改为压弯倾角：当前角度 + 本次清零前最大峰值（正=右压 R，负=左压 L）。
-    snprintf(label,sizeof(label),"LEAN %c%2d  MAX %c%2d",
-      gOutput.lean<0?'L':'R',(int)lroundf(fabsf(gOutput.lean)),
-      gOutput.leanMax<0?'L':'R',(int)lroundf(fabsf(gOutput.leanMax)));
-    uint16_t lc=fabsf(gOutput.lean)>=40?C_RED:fabsf(gOutput.lean)>=25?C_ORANGE:C_YELLOW;
-    printCentered(label,CX,405,2,lc);
-  }else {
-    const char *label=gState==0?"CALIBRATE IN APP":gState==3?"KEEP STILL - CALIBRATING":
+    uint16_t lc=leanColor(gOutput.lean);
+    snprintf(label,sizeof(label),"MAX %c %2d",gOutput.leanMax<0?'L':'R',(int)lroundf(fabsf(gOutput.leanMax)));
+    printCentered(label,CX,372,2,C_GREY);
+    snprintf(label,sizeof(label),"%c %2d",gOutput.lean<0?'L':'R',(int)lroundf(fabsf(gOutput.lean)));
+    printCentered(label,CX-6,388,4,lc);
+    int tx=CX-6+(int)strlen(label)*6*4/2+8,ty=388+9;
+    aaDisc(tx,ty,4,lc);aaDisc(tx,ty,2,C_BLACK);
+  } else {
+    const char *msg=gState==0?"CALIBRATE IN APP":gState==3?"KEEP STILL - CALIBRATING":
       gState==1?"WAITING FOR STATIONARY":gState==4?"CALIBRATION REJECTED":"G DATA UNAVAILABLE";
-    printCentered(label,CX,405,2,C_GREY);
+    printCentered(msg,CX,396,2,C_GREY);
   }
   // v7.12.10-pages.175c.9：G 页每次整屏重绘（含 100ms 刷新）都补画右侧纵向分页点，
   // 下点高亮表示“下方还有一页（G 仪表在首页下方）”；不画底部横向点。
@@ -400,7 +429,7 @@ void gInstrumentTap(int x,int y,unsigned long holdMs=0) {
     if(gEstimator.tare()){gOutput.lean=0;drawGInstrument();}
     return;
   }
-  if(y<360||y>414)return;
+  if(y<328||y>376)return;   // v7.12.26：胶囊移到了 y 338..362，点击区随之调整
   if(x<CX)gScaleIndex=(gScaleIndex+1)%3;else gOutput.clear();
   drawGInstrument();
 }
