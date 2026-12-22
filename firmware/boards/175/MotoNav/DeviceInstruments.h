@@ -92,6 +92,20 @@ GInstrument::Motion gCurrentMotion(){return gMotion.current(millis(),bleConnecte
 void gInvalidate(){
   gEstimator.reset();gQuiet.pose.reset();gOutput.valid=false;gStream.pending=false;++gResets;
 }
+// v7.12.30 C：车体竖直轴（倾角零点）持久化到 NVS 键 "gbod"——只在静止校正/手动归零/校准更新后写，
+// 且姿态变化超过 ~0.6° 才落盘，避免静止循环反复写 flash。
+GInstrument::Vec gBodySaved{};uint32_t gBodySavedGen=0;
+void gBodyPersist(){
+  if(gEstimator.bodyGen==gBodySavedGen)return;
+  gBodySavedGen=gEstimator.bodyGen;
+  if(fabsf(GInstrument::norm(gEstimator.bodyUp)-1)>0.05f)return;
+  if(GInstrument::norm(GInstrument::add(gEstimator.bodyUp,GInstrument::mul(gBodySaved,-1)))<0.01f){gBodySaved=gEstimator.bodyUp;return;}
+  Preferences p;
+  if(p.begin("motonav",false)){
+    if(p.putBytes("gbod",&gEstimator.bodyUp,sizeof(GInstrument::Vec))==sizeof(GInstrument::Vec))gBodySaved=gEstimator.bodyUp;
+    p.end();
+  }
+}
 
 bool gRead(uint8_t reg,uint8_t *data,size_t n) {
   Wire.beginTransmission(gAddress);Wire.write(reg);
@@ -125,7 +139,13 @@ void gInstrumentBegin(){
   Preferences p;p.begin("motonav",true);
   GInstrument::Mount mount;
   // A new key invalidates old unverified PCB mappings without rewriting historical records.
-  if(p.getBytesLength("gmount2")==sizeof(mount))p.getBytes("gmount2",&mount,sizeof(mount));p.end();
+  if(p.getBytesLength("gmount2")==sizeof(mount))p.getBytes("gmount2",&mount,sizeof(mount));
+  // v7.12.30 C：上次保存的车体竖直轴（倾角零点）——开机/进 G 页直接沿用，不必拿当前姿态当零。
+  GInstrument::Vec body;
+  if(p.getBytesLength("gbod")==sizeof(body)&&p.getBytes("gbod",&body,sizeof(body))==sizeof(body)&&fabsf(GInstrument::norm(body)-1)<0.02f){
+    gEstimator.bodyUp=body;gBodySaved=body;
+  }
+  p.end();
   if(mount.valid&&mount.ref>=0&&mount.ref<=2&&mount.angle>=0&&mount.angle<=359&&
      fabsf(GInstrument::norm(mount.forward)-1)<0.01f&&GInstrument::norm(mount.bias)<15){
     gEstimator.mount=mount;gState=1;
@@ -195,13 +215,16 @@ void gInstrumentSample(GInstrument::Vec av,GInstrument::Vec wv,uint32_t now,floa
       }
       if(saved) {
         gEstimator.mount=candidate;gEstimator.reset();gEstimator.up=GInstrument::unit(gQuiet.pose.meanA);
-        gEstimator.runtimeBias=gQuiet.pose.meanW;gEstimator.initialized=true;gOutput.clear();gState=2;
+        gEstimator.runtimeBias=gQuiet.pose.meanW;gEstimator.initialized=true;
+        gEstimator.bodyUp=gEstimator.up;++gEstimator.bodyGen;   // 校准时车静止：此刻竖直轴即零点，一并持久化
+        gOutput.clear();gState=2;
       }else {gState=4;gEstimator.reset();}
       gCalibration=false;gCalibrationAuto=false;gAutoMount.finish();pendingInstrumentStatus=gInstrumentStatus();
     }
   }
   // A failed attempt retains the saved mount; fresh stationary data rebuilds runtime gravity.
   if(!gCalibration){gEstimator.sample(av,wv,dt,motion);if(gEstimator.available&&!gSaturated)++gValidSamples;if(gState!=4)gState=gEstimator.available?2:gEstimator.mount.valid?1:0;}
+  gBodyPersist();
 }
 void gInstrumentTick(bool active){
   uint32_t cpuAt=micros();const uint32_t now=millis();
