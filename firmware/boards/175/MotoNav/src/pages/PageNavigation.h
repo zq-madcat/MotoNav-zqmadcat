@@ -68,20 +68,21 @@ void drawGInstrument() {
   snprintf(label,sizeof(label),"SCALE %.1fg",scale);printCentered(label,CX-77,341,2,0xC618);
   printCentered("CLEAR",CX+77,341,2,0xC618);
 
-  // v7.12.27 倾角改「水平仪气泡」：横向气泡管（±60° 满格，1°=1.8px，±10..50 刻度），
-  // 气泡随倾角左右滑动（右压往右），颜色 <25° 黄、>=25° 橙、>=40° 红；下方大字当前角 + 右侧 MAX 峰值。
+  // v7.12.27 倾角改「水平仪气泡」：横向气泡管；v7.12.29 量程收紧为 ±45° 满格（B 方案）：
+  // 1°=2.4px（±10..±40 刻度、最大偏移 ±108px），日常 10~30° 位移更明显；超 ±45° 气泡贴边
+  // （大字与 MAX 仍按真实角度，颜色 <25° 黄、>=25° 橙、>=40° 红）。
   const int tubeY=366,tubeH=28,tubeCy=tubeY+tubeH/2;
   gfx->fillRoundRect(CX-122,tubeY,244,tubeH,14,0x1082);
   gfx->drawRoundRect(CX-122,tubeY,244,tubeH,14,0x5AEB);
   gfx->drawFastVLine(CX,tubeY+3,tubeH-6,C_GREY);
-  for(int d=10;d<=50;d+=10) {
-    int ox=d*18/10;
+  for(int d=10;d<=40;d+=10) {
+    int ox=d*24/10;   // 2.4px/° → 24/48/72/96
     gfx->drawFastVLine(CX-ox,tubeY+8,10,0x528A);
     gfx->drawFastVLine(CX+ox,tubeY+8,10,0x528A);
   }
   if(gOutput.valid) {
-    float ad=constrain(gOutput.lean,-60.0f,60.0f);
-    int bx=lroundf(CX+ad*1.8f);
+    float ad=constrain(gOutput.lean,-45.0f,45.0f);
+    int bx=lroundf(CX+ad*2.4f);
     uint16_t lc=leanColor(gOutput.lean);
     aaDisc(bx,tubeCy,12,0x4208);aaDisc(bx,tubeCy,10,lc);aaDisc(bx,tubeCy,4,C_WHITE);
     snprintf(label,sizeof(label),"%c %2d",gOutput.lean<0?'L':'R',(int)lroundf(fabsf(gOutput.lean)));

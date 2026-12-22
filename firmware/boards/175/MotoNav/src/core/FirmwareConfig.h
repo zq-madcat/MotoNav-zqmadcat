@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.28-pages.175c.27"   // v7.12.28：长按归零改为全清（黄点回中心、轨迹/峰值清零 + 倾角归零）
+#define FW_VERSION "v7.12.29-pages.175c.28"   // v7.12.29：气泡量程改 ±45° 满格（1°=2.4px，刻度 ±10..40），日常压弯位移更明显
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;
