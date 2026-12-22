@@ -51,10 +51,20 @@ struct Estimator {
     available=false;
     if(!std::isfinite(norm(a))||!std::isfinite(norm(w))||!std::isfinite(dt)||dt<=0||dt>0.1f||fabsf(a.x)>=3.99f||fabsf(a.y)>=3.99f||fabsf(a.z)>=3.99f||fabsf(w.x)>=511||fabsf(w.y)>=511||fabsf(w.z)>=511){reset();return;}
     if(!initialized){
-      if(motion!=Motion::Stopped){resetQuiet();return;}
-      bool quiet=stationary(a,w);if(stable>0)quietSeconds+=dt;
-      if(!quiet||quietSeconds<3-0.0001f)return;
-      up=unit(meanA);runtimeBias=meanW;initialized=true;bodyUp=up;resetQuiet();
+      if(motion!=Motion::Stopped){
+        // v7.12.24 行驶中热初始化：挂载已校准（含静止测得的陀螺零偏）时不等停车，
+        // 用当前加速度方向做初始重力、mount.bias 做陀螺零偏，立刻开始跟踪，G 页在骑行中就有数据。
+        // 直行时准；若在压弯中进入，当前姿态会被当成零点（约等于该弯的角度），
+        // 之后停车静止满 3 秒仍由下方原有校正把 up/bodyUp/零偏拉回精确值。
+        if(!mount.valid)return;
+        up=unit(a);runtimeBias=mount.bias;initialized=true;
+        if(norm(bodyUp)<0.5f)bodyUp=up;   // 本次开机还没静止观测过：先用当前姿态做车体竖直
+        resetQuiet();
+      }else{
+        bool quiet=stationary(a,w);if(stable>0)quietSeconds+=dt;
+        if(!quiet||quietSeconds<3-0.0001f)return;
+        up=unit(meanA);runtimeBias=meanW;initialized=true;bodyUp=up;resetQuiet();
+      }
     }
     Vec omega=mul(add(w,mul(runtimeBias,-1)),0.01745329252f);
     up=unit(add(up,mul(cross(omega,up),-dt)));

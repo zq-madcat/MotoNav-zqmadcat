@@ -44,6 +44,16 @@ int main(){
   assert(roll.available&&fabsf(roll.lean*57.2957795f-30.0f)<1.5f);
   for(int i=0;i<56*4;i++)roll.sample({0,0.5f,0.8660254f},{0.2f,0,0},1.f/56,Motion::Stopped);
   assert(roll.available&&fabsf(roll.lean)<0.02f);
+  // v7.12.24 行驶中热初始化：挂载带零偏时不必等停车，Moving 首帧即出数据并能读到倾角；
+  // 停车静止 3 秒仍把零点校回直立。
+  Estimator hot;assert(makeMount({0,0,1},{0.2f,0,0},1,0,hot.mount));
+  hot.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Moving);
+  assert(hot.initialized&&hot.available&&fabsf(hot.lean)<0.001f&&fabsf(hot.runtimeBias.x-0.2f)<0.001f);
+  for(int i=1;i<=56;i++){float a=i*(30.0f/56)*0.01745329252f;
+    hot.sample({0,sinf(a),cosf(a)},{30.2f,0,0},1.f/56,Motion::Moving);}
+  assert(hot.available&&fabsf(hot.lean*57.2957795f-30.0f)<1.5f);
+  for(int i=0;i<56*4;i++)hot.sample({0,0.5f,0.8660254f},{0.2f,0,0},1.f/56,Motion::Stopped);
+  assert(hot.available&&fabsf(hot.lean)<0.02f);
   // A new startup on the side stand initializes from current gravity, not saved up.
   e.reset();for(int i=0;i<168;i++)e.sample({0,0.5f,0.8660254f},{0.4f,0,0},1.f/56,Motion::Stopped);
   assert(e.available&&fabsf(e.longitudinal)<0.005f&&fabsf(e.runtimeBias.x-0.4f)<0.001f);

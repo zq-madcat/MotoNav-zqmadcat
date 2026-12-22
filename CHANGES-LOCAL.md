@@ -316,6 +316,20 @@ v7.12.11 失败的根因正是"圆形优先 + 分区兜底"让左圆右缘（182
   扶正车身停稳约 3 秒（或等红灯）即自动归零。手机端 G 记录（`#GS` 流）协议未变，仍只有 lateral/longitudinal 两轴。
 - 版本号 `v7.12.23-pages.175c.22`；测试 `GInstrumentMathTest` / `GInstrumentRuntimeTest` / `FixedPagesTest` 已同步补充断言。
 
+### v7.12.24 —— G 仪表行驶中热初始化（当前版本）
+
+v7.12.23 实测发现：**行驶中打开 G 页拿不到倾角**——`Estimator` 原本只在 `Motion::Stopped` 且静止稳定 3 秒后
+才初始化（确定重力方向与陀螺零偏），骑行中手机报 `#GM,1`（Moving）于是永远停在 `WAITING FOR STATIONARY`，
+停车静止 3 秒后才出现黄点/倾角。
+
+- `GInstrumentMath.h`：未初始化且 `motion != Stopped` 时，若 `mount.valid`（已校准过挂载，`mount.bias` 存有静止陀螺零偏），
+  直接用当前加速度方向当初始重力 `up = unit(a)`、`mount.bias` 当陀螺零偏，立即开始跟踪；
+  `bodyUp` 若本次开机从未静止观测过（`norm(bodyUp)<0.5`）先取当前姿态。
+- 原有静止路径不变：停车静止满 3 秒仍会把 `up` / `bodyUp` / `runtimeBias` 校正回精确值。
+- 已知取舍：直行时进入 G 页读数准确；**若在压弯中进入，当前姿态会被当作零点（约等于该弯的角度）**，等红灯/停车 3 秒后自动归零；
+  俯仰（加速/刹车）不影响侧倾投影。
+- 版本号 `v7.12.24-pages.175c.23`；`GInstrumentMathTest` 补充热初始化断言。
+
 ---
 
 ## 构建
