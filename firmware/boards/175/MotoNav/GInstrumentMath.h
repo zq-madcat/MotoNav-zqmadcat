@@ -32,6 +32,8 @@ struct Estimator {
   // v7.12.23 压弯倾角：bodyUp 是车体竖直轴（静止观察到的重力方向，传感器坐标，不随压弯改变），
   // 当前重力 up 在车体右轴上的投影取反正弦即侧倾角；lean 正 = 向右压，弧度。
   Vec bodyUp{};float lean=0;
+  // v7.12.31：加速度低通（τ≈0.35s）。手动归零时用它当重力方向，G 点（a−up 的投影）随之回中心。
+  Vec aFilt{};bool aFiltValid=false;
   // v7.12.30 A：快速初始化窗口（挂载有效时用 ~0.5 秒加速度/陀螺均值定初始重力与零偏，不再等绝对静止）。
   Vec quickA{},quickW{};float quickT=0;int quickN=0;Motion quickMotion=Motion::Unknown;
   // v7.12.30 B：抗振均值静止判据的中点快照（前半窗均值）。
@@ -39,9 +41,10 @@ struct Estimator {
   // v7.12.30 C：bodyUp 被静止校正/手动归零/校准更新时递增（上层据此写 NVS）。
   uint32_t bodyGen=0;
   void resetQuiet(){stable=0;meanA={};meanW={};gyroM2=0;quietSeconds=0;midA={};midW={};midSet=false;}
-  void reset(){initialized=false;available=false;lean=0;quickA={};quickW={};quickT=0;quickN=0;quickMotion=Motion::Unknown;resetQuiet();}
+  void reset(){initialized=false;available=false;lean=0;quickA={};quickW={};quickT=0;quickN=0;quickMotion=Motion::Unknown;aFiltValid=false;aFilt={};resetQuiet();}
   // v7.12.25 手动一键归零：把此刻的重力方向当车体竖直（当前姿态记为 0°），压弯/歪停时也能用。
-  bool tare(){if(!initialized||!mount.valid)return false;bodyUp=up;lean=0;++bodyGen;resetQuiet();return true;}
+  // v7.12.31：同时把 up 校正到低通加速度方向（= 当前重力实测），G 点（a−up 投影）随之回中心并保持。
+  bool tare(){if(!initialized||!mount.valid)return false;if(aFiltValid)up=unit(aFilt);bodyUp=up;lean=0;++bodyGen;resetQuiet();return true;}
   // v7.12.30 B 抗振静止判据：不再看相邻样本差/方差（发动机振动会把它们打散），改为看均值——
   // 单帧明显离谱（冲击/大角速度）或逐帧偏离均值过大（真在转/在加速）才清窗；满 168 帧（3 秒）要求：
   // 均值模长≈1g、均值陀螺<15dps（工厂零偏可大）、后半窗均值与前半窗一致（方向没在变）。
@@ -62,6 +65,9 @@ struct Estimator {
   void sample(Vec a,Vec w,float dt=1.0f/56,Motion motion=Motion::Unknown){
     available=false;
     if(!std::isfinite(norm(a))||!std::isfinite(norm(w))||!std::isfinite(dt)||dt<=0||dt>0.1f||fabsf(a.x)>=3.99f||fabsf(a.y)>=3.99f||fabsf(a.z)>=3.99f||fabsf(w.x)>=511||fabsf(w.y)>=511||fabsf(w.z)>=511){reset();return;}
+    // v7.12.31：加速度低通（τ≈0.35s @56Hz），供手动归零对齐重力用。
+    if(!aFiltValid){aFilt=a;aFiltValid=true;}
+    else aFilt=add(aFilt,mul(add(a,mul(aFilt,-1)),0.06f));
     if(!initialized){
       if(mount.valid){
         // v7.12.30 A 快速初始化：挂载有效就立刻开始累计，不再要求 motion==Stopped 或 3 秒绝对静止。

@@ -396,6 +396,14 @@ v7.12.23 实测发现：**行驶中打开 G 页拿不到倾角**——`Estimator
   其余 `GInstrumentDriftTest`/`GInstrumentRecoveryTest` 按新判据核对过（`{0.3,0,1}` 因 |norm−1|=0.044>0.015 仍不初始化；dt=0.001 因 0.5 秒按 dt 累计仍不初始化）。
 - 版本号 `v7.12.30-pages.175c.29`。
 
+### v7.12.31 —— 手动归零把黄点真正归中（当前版本）
+
+- 反馈「长按归零后中间小圆点还是不归中」：v7.12.28 只把 `gOutput.lateral/longitudinal` 瞬时置 0，但下一个 50ms 采样
+  又用 `gEstimator.lateral/longitudinal`（= `a − up` 的投影）覆盖；`up` 是陀螺积分估计，骑行后有漂移，静止时 `a − up` 仍有残量 → 点继续偏。
+- 修复：`Estimator` 增 `aFilt`（加速度低通 τ≈0.35s，`sample()` 维护）；`tare()` 现在先 `up = unit(aFilt)`（把重力方向对齐当前实测）
+  再 `bodyUp = up` → `linear = a − up` 的稳态归零，黄点回中心并在静止时保持（怠速振动仍会有小抖动，属实测噪声）。
+- 版本号 `v7.12.31-pages.175c.30`；`GInstrumentMathTest` 加「up 漂移 → 点偏 → tare → 点回中」断言。
+
 ---
 
 ## 构建

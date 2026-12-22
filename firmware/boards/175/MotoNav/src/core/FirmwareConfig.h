@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.30-pages.175c.29"   // v7.12.30：初始化不等静止（0.5s 均值快速初始化）+ 抗振静止判据 + 零点 NVS 持久化（A+B+C）
+#define FW_VERSION "v7.12.31-pages.175c.30"   // v7.12.31：手动归零同时把 up 对齐到低通加速度，G 点（黄点）真正回中心并保持
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;

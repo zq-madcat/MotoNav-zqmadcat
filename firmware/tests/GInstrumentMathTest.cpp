@@ -68,6 +68,15 @@ int main(){
   {Estimator cg;assert(makeMount({0,0,1},{},1,0,cg.mount));
    for(int i=0;i<400;i++)cg.sample({0,0,1},{},1.f/56,Motion::Stopped);
    assert(cg.bodyGen>0&&fabsf(cg.bodyUp.z-1)<0.01f);}
+  // v7.12.31 手动归零同时把 up 对齐低通加速度 → 黄点（lateral/longitudinal）回中心并保持。
+  {Estimator gt;assert(makeMount({0,0,1},{},1,0,gt.mount));
+   for(int i=0;i<168;i++)gt.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Stopped);
+   gt.up=unit({0,0.06f,1});                     // 模拟陀螺积分漂移后的 up 偏斜
+   gt.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Stopped);
+   assert(fabsf(gt.lateral)>0.03f);             // 漂移让 G 点偏离中心
+   assert(gt.tare());
+   gt.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Stopped);
+   assert(gt.available&&fabsf(gt.lateral)<0.005f&&fabsf(gt.longitudinal)<0.005f);}
   // v7.12.25 手动归零：倾斜 30° 中 tare 后当前读数为 0°；滚回直立后显示 -30°（零点就是 tare 那一刻的姿态）。
   Estimator zero;assert(makeMount({0,0,1},{},1,0,zero.mount));
   for(int i=0;i<168;i++)zero.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Stopped);
