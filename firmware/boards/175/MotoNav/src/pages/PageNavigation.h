@@ -52,16 +52,8 @@ void drawGInstrument() {
     if(previous)gfx->drawLine(oldX,oldY,x,y,white);
     oldX=x;oldY=y;previous=true;
   }
-  // 压弯倾角指针（外圈弧段，右压右转，±70° 封顶；>=25° 橙、>=40° 红）与当前点（黄点带光晕）
+  // 当前 G 点（黄点带光晕）；v7.12.27 起倾角指针改为底部水平仪气泡，盘上不再画指针
   if(gOutput.valid) {
-    float ad=constrain(gOutput.lean,-70.0f,70.0f);
-    float ar=ad*0.01745329252f;
-    float sn=sinf(ar),cs=cosf(ar);
-    uint16_t lc=leanColor(gOutput.lean);
-    int ix0=lroundf(CX+sn*80),iy0=lroundf(cy-cs*80),ix1=lroundf(CX+sn*105),iy1=lroundf(cy-cs*105);
-    gfx->drawLine(ix0,iy0,ix1,iy1,lc);gfx->drawLine(ix0+1,iy0,ix1+1,iy1,lc);
-    aaDisc(CX+sn*105.0f,cy-cs*105.0f,4,lc);
-    aaDisc(CX+sn*80.0f,cy-cs*80.0f,2,lc);
     int x,y;point(gOutput.lateral,gOutput.longitudinal,x,y);
     aaDisc(x,y,10,0x4208);aaDisc(x,y,6,C_YELLOW);aaDisc(x,y,2,C_WHITE);
   }
@@ -71,24 +63,37 @@ void drawGInstrument() {
   { const int w=(int)strlen(label)*6*2; printCentered(label,431-w/2,216,2,C_WHITE); }
 
   // 操作胶囊：左=换量程 SCALE，右=清峰值 CLEAR（点击区 y 328..376）
-  gfx->drawRoundRect(CX-149,338,144,24,12,0x630C);
-  gfx->drawRoundRect(CX+5,338,144,24,12,0x630C);
-  snprintf(label,sizeof(label),"SCALE %.1fg",scale);printCentered(label,CX-77,342,2,0xC618);
-  printCentered("CLEAR",CX+77,342,2,0xC618);
+  gfx->drawRoundRect(CX-149,338,144,22,11,0x630C);
+  gfx->drawRoundRect(CX+5,338,144,22,11,0x630C);
+  snprintf(label,sizeof(label),"SCALE %.1fg",scale);printCentered(label,CX-77,341,2,0xC618);
+  printCentered("CLEAR",CX+77,341,2,0xC618);
 
-  // 倾角大字：当前角度（带度圈）+ 峰值 MAX
+  // v7.12.27 倾角改「水平仪气泡」：横向气泡管（±60° 满格，1°=1.8px，±10..50 刻度），
+  // 气泡随倾角左右滑动（右压往右），颜色 <25° 黄、>=25° 橙、>=40° 红；下方大字当前角 + 右侧 MAX 峰值。
+  const int tubeY=366,tubeH=28,tubeCy=tubeY+tubeH/2;
+  gfx->fillRoundRect(CX-122,tubeY,244,tubeH,14,0x1082);
+  gfx->drawRoundRect(CX-122,tubeY,244,tubeH,14,0x5AEB);
+  gfx->drawFastVLine(CX,tubeY+3,tubeH-6,C_GREY);
+  for(int d=10;d<=50;d+=10) {
+    int ox=d*18/10;
+    gfx->drawFastVLine(CX-ox,tubeY+8,10,0x528A);
+    gfx->drawFastVLine(CX+ox,tubeY+8,10,0x528A);
+  }
   if(gOutput.valid) {
+    float ad=constrain(gOutput.lean,-60.0f,60.0f);
+    int bx=lroundf(CX+ad*1.8f);
     uint16_t lc=leanColor(gOutput.lean);
-    snprintf(label,sizeof(label),"MAX %c %2d",gOutput.leanMax<0?'L':'R',(int)lroundf(fabsf(gOutput.leanMax)));
-    printCentered(label,CX,372,2,C_GREY);
+    aaDisc(bx,tubeCy,12,0x4208);aaDisc(bx,tubeCy,10,lc);aaDisc(bx,tubeCy,4,C_WHITE);
     snprintf(label,sizeof(label),"%c %2d",gOutput.lean<0?'L':'R',(int)lroundf(fabsf(gOutput.lean)));
-    printCentered(label,CX-6,388,4,lc);
-    int tx=CX-6+(int)strlen(label)*6*4/2+8,ty=388+9;
+    printCentered(label,182,398,4,lc);
+    int tx=182+(int)strlen(label)*6*4/2+8,ty=398+9;
     aaDisc(tx,ty,4,lc);aaDisc(tx,ty,2,C_BLACK);
+    snprintf(label,sizeof(label),"MAX %c %2d",gOutput.leanMax<0?'L':'R',(int)lroundf(fabsf(gOutput.leanMax)));
+    printCentered(label,300,406,2,C_GREY);
   } else {
     const char *msg=gState==0?"CALIBRATE IN APP":gState==3?"KEEP STILL - CALIBRATING":
       gState==1?"WAITING FOR STATIONARY":gState==4?"CALIBRATION REJECTED":"G DATA UNAVAILABLE";
-    printCentered(msg,CX,396,2,C_GREY);
+    printCentered(msg,CX,404,2,C_GREY);
   }
   // v7.12.10-pages.175c.9：G 页每次整屏重绘（含 100ms 刷新）都补画右侧纵向分页点，
   // 下点高亮表示“下方还有一页（G 仪表在首页下方）”；不画底部横向点。
