@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.27-pages.175c.26"   // v7.12.27：G 页倾角改「水平仪气泡」样式（气泡管 + 读数行），盘上指针取消
+#define FW_VERSION "v7.12.28-pages.175c.27"   // v7.12.28：长按归零改为全清（黄点回中心、轨迹/峰值清零 + 倾角归零）
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;

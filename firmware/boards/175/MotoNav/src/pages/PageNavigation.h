@@ -427,11 +427,15 @@ void dragAbort() {
 
 // 将触摸点换算到画布坐标，按钮使用较大的点按范围。
 // v7.12.25：上半屏（y<200）长按 ≥600ms = 手动归零（当前姿态记为 0°）；下半屏底部左半换量程、右半清峰值。
+// v7.12.28：长按归零同时全清 G 显示（黄点归中心、轨迹/峰值为 0），不再只清倾角零点。
 void gInstrumentTap(int x,int y,unsigned long holdMs=0) {
   float dx=x-CX,dy=y-CX;touchVectorToCanvas(dx,dy);x=lroundf(CX+dx);y=lroundf(CX+dy);
   if(y<200) {
     if(holdMs<600)return;
-    if(gEstimator.tare()){gOutput.lean=0;drawGInstrument();}
+    if(gEstimator.tare()){
+      gOutput.clear();gOutput.lateral=0;gOutput.longitudinal=0;   // 黄点回中心、轨迹与峰值清零
+      drawGInstrument();
+    }
     return;
   }
   if(y<328||y>376)return;   // v7.12.26：胶囊移到了 y 338..362，点击区随之调整
