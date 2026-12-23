@@ -33,12 +33,22 @@ int main(){
  }
  assert(tilt.available&&fabsf(tilt.lateral)<0.005f&&fabsf(tilt.longitudinal)<0.005f);
  assert(cadence.interval(physical+501,6)==0);cadence.reset();assert(cadence.interval(1,1)>0);assert(cadence.interval(102,1)==0);
- CalibrationWindow fast;fast.begin(0);for(int i=0;i<300;i++)assert(fast.sample({0,0,1},{},i*10)==0);
- assert(fast.sample({0,0,1},{},2999)==0);assert(fast.sample({0,0,1},{},3000)==1);
- CalibrationWindow c;c.begin(10);for(int i=0;i<100;i++)assert(c.sample({0,0,1},{},10+i*18)==0);
- assert(c.sample({0.3f,0,1},{5,0,0},1810)==0);assert(c.pose.stable==0);
- int result=0;for(int i=0;i<168;i++)result=c.sample({0,0,1},{},2000+i*18);assert(result==1);
- c.begin(0);assert(c.sample({0,0,1},{},15000)==-1);
+// v7.12.37 校准窗口放宽：56 帧（~1 秒）加速度均值模长 1g±8% 即通过；抖动可容忍、离谱帧清窗
+CalibrationWindow fast;fast.begin(0);
+for(int i=0;i<55;i++)assert(fast.sample({0,0,1},{},i*18)==0);
+assert(fast.sample({0,0,1},{},55*18)==1);
+{CalibrationWindow jit;jit.begin(0);int r=0;   // 交替 ±0.05g 抖动 + 陀螺 ±3dps 噪声仍通过
+ for(int i=0;i<56;i++){float j=(i&1)?1.f:-1.f;r=jit.sample({0,j*0.05f,1},{3*j,0,0},i*18);}
+ assert(r==1);}
+{CalibrationWindow bad;bad.begin(0);int r=0;   // 模长 1.28g（不像纯重力）：56 帧均值不合，重来
+ for(int i=0;i<56;i++)r=bad.sample({0.8f,0,1},{},i*18);
+ assert(r==0);}
+{CalibrationWindow spike;spike.begin(0);        // 单帧模长 >1.4g（冲击）清窗重来
+ for(int i=0;i<30;i++)spike.sample({0,0,1},{},i*18);
+ spike.sample({1.1f,0,1},{},30*18);assert(spike.pose.stable==0);
+ int r=0;for(int i=0;i<56;i++)r=spike.sample({0,0,1},{},31*18+i*18);
+ assert(r==1);}
+CalibrationWindow c;c.begin(0);assert(c.sample({0,0,1},{},15000)==-1);
  AutoMount entry;
  assert(!entry.poll(false,false,Motion::Stopped));
  assert(entry.poll(true,false,Motion::Stopped));entry.finish();assert(!entry.poll(true,false,Motion::Stopped));

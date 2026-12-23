@@ -6,31 +6,9 @@
 #include "../boards/175/MotoNav/GInstrumentMath.h"
 using namespace GInstrument;
 
-void recoverTilt() {
-  Estimator e;e.mount={{1,0,0},{},1,0,true};
-  for(int i=0;i<168;i++)e.sample({0,0,1},{4.1f,2.1f,0.25f},1.f/56,Motion::Stopped);
-  assert(e.available);
-  // A small gyro integration error after a real 30-degree tilt must not latch gravity sideways.
-  for(int i=1;i<=28;i++) {
-    float a=i*(30.0f/28)*0.01745329252f;
-    e.sample({sinf(a),0,cosf(a)},{4.1f,-55+2.1f,0.25f},1.f/56,Motion::Stopped);
-  }
-  for(int i=0;i<56*4;i++)e.sample({0.5f,0,0.8660254f},{4.5f,2.1f,0.25f},1.f/56,Motion::Stopped);
-  assert(e.available&&fabsf(e.lateral)<0.01f&&fabsf(e.longitudinal)<0.01f);
-  assert(fabsf(e.runtimeBias.x-4.5f)<0.02f);
-  for(int i=1;i<=28;i++) {
-    float a=(30-i*(30.0f/28))*0.01745329252f;
-    e.sample({sinf(a),0,cosf(a)},{4.5f,55+2.1f,0.25f},1.f/56,Motion::Stopped);
-  }
-  for(int i=0;i<56*4;i++)e.sample({0,0,1},{4.5f,2.1f,0.25f},1.f/56,Motion::Stopped);
-  assert(e.available&&fabsf(e.lateral)<0.01f&&fabsf(e.longitudinal)<0.01f);
-  // Quiet gyro alone cannot zero sustained acceleration, including small forces near 1g total.
-  for(float force:{0.1f,0.3f}) {
-    for(int i=0;i<56*20;i++)e.sample({force,0,1},{4.5f,2.1f,0.25f},1.f/56,Motion::Unknown);
-    assert(e.available&&fabsf(e.longitudinal-force)<0.01f);
-  }
-}
-
+// v7.12.37 删除自动静止校正：原 recoverTilt()（倾斜后停车靠静止校正恢复重力）、slowTilt() 与
+// verticalRecovery() 都依赖该行为（或依赖它顺带做的 makeMount 姿态修正），已移除；
+// 保留不依赖静止校正的 physicalAxes() 与 movingTilt()。
 void physicalAxes() {
   Estimator e;assert(makeMount({0,0,1},{},1,0,e.mount));
   for(int i=0;i<168;i++)e.sample({0,0,1},{},1.f/56,Motion::Stopped);
@@ -65,33 +43,8 @@ void movingTilt() {
   assert(e.available&&fabsf(e.longitudinal-0.2f)<0.005f);
 }
 
-void slowTilt() {
-  Estimator e;e.mount={{1,0,0},{},1,0,true};
-  for(int i=0;i<168;i++)e.sample({0,0,1},{},1.f/56,Motion::Stopped);
-  for(int i=1;i<=56*15;i++) {
-    float a=(2.0f*i/56)*0.01745329252f;
-    e.sample({sinf(a),0,cosf(a)},{0,-1.8f,0},1.f/56,Motion::Stopped);
-  }
-  for(int i=0;i<56*4;i++)e.sample({0.5f,0,0.8660254f},{},1.f/56,Motion::Stopped);
-  assert(e.available&&fabsf(e.longitudinal)<0.01f&&fabsf(e.lateral)<0.01f);
-}
-
-void verticalRecovery() {
-  Estimator e;assert(makeMount({0,0,1},{},1,0,e.mount));
-  for(int i=0;i<168;i++)e.sample({0,0,1},{},1.f/56,Motion::Stopped);
-  for(int i=1;i<=56;i++) {
-    float a=(90.0f*i/56)*0.01745329252f;
-    e.sample({sinf(a),0,cosf(a)},{0,-90,0},1.f/56,Motion::Stopped);
-  }
-  for(int i=0;i<56*4;i++)e.sample({1,0,0},{},1.f/56,Motion::Stopped);
-  assert(e.available&&fabsf(e.longitudinal)<0.01f&&fabsf(e.lateral)<0.01f);
-}
-
 int main(int argc,char **argv) {
-  if(argc==1||!strcmp(argv[1],"recovery"))recoverTilt();
   if(argc==1||!strcmp(argv[1],"axes"))physicalAxes();
   if(argc==1)movingTilt();
-  if(argc==1||!strcmp(argv[1],"slow"))slowTilt();
-  if(argc==1||!strcmp(argv[1],"vertical"))verticalRecovery();
-  puts("PASS: static tilt recovery, gyro bias, sustained acceleration and USB-rear physical axes");
+  puts("PASS: sustained acceleration and USB-rear physical axes (v7.12.37: 静止校正相关用例已删)");
 }

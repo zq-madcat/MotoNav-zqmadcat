@@ -49,16 +49,23 @@ struct CalibrationWindow {
   Estimator pose;uint32_t began=0,quietSince=0,lastAt=0;bool active=false,sampled=false;
   bool continuous=false;
   void begin(uint32_t now){pose.reset();began=now;active=true;sampled=false;}
-  // Noise restarts the quiet window, while the overall attempt remains bounded.
+  // v7.12.37 校准判据放宽（鸿哥「大概就行」）：不再要求 3 秒静止 / 前后半窗一致 / 均值陀螺<15dps；
+  // 连续 ~1 秒（56 帧 @56Hz）加速度均值模长落在 1g±8% 即通过；单帧模长 <0.6g 或 >1.4g 视为冲击、窗口重来。
+  // 车把怠速震动经 1 秒平均后被抹平，不会再把校准卡在 KEEP STILL。
   int sample(Vec a,Vec w,uint32_t now) {
     if(!active)return 0;
     if(uint32_t(now-began)>=15000){if(!continuous){active=false;return -1;}begin(now);}
     if(sampled&&uint32_t(now-lastAt)>250)pose.reset();
     sampled=true;lastAt=now;
-    bool stable=pose.stationary(a,w);
-    if(pose.stable==1)quietSince=now;
-    if(stable&&uint32_t(now-quietSince)>=3000){active=false;return 1;}
-    return 0;
+    const float an=norm(a);
+    if(!(an>0.6f&&an<1.4f)){pose.reset();return 0;}
+    ++pose.stable;
+    pose.meanA=add(pose.meanA,mul(add(a,mul(pose.meanA,-1)),1.0f/pose.stable));
+    pose.meanW=add(pose.meanW,mul(add(w,mul(pose.meanW,-1)),1.0f/pose.stable));
+    if(pose.stable<56)return 0;
+    const float mn=norm(pose.meanA);
+    if(!(mn>0.92f&&mn<1.08f)){pose.reset();return 0;}
+    active=false;return 1;
   }
 };
 struct AutoMount {

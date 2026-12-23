@@ -34,8 +34,8 @@ int main(){
   }
   for(int i=0;i<56*5;i++)e.sample({0,0.5f,0.8660254f},{0.2f,0,0},1.f/56,Motion::Stopped);
   assert(e.available&&fabsf(e.lateral)<0.01f&&fabsf(e.longitudinal)<0.01f);
-  // v7.12.23 压弯倾角：直立静止为 0；绕前向轴滚 30° 读数为 +30°（约定正 = 右压）；
-  // 再次静止观测（等红灯/停车 3 秒）把车体竖直轴换成当前姿态，倾角归零。
+  // v7.12.23 压弯倾角：直立静止为 0；绕前向轴滚 30° 读数为 +30°（约定正 = 右压）。
+  // v7.12.37 删除静止校正：停车 4 秒后车体竖直轴不再被改写，倾角保持 30°（以前会被归零）。
   Estimator roll;assert(makeMount({0,0,1},{},1,0,roll.mount));
   for(int i=0;i<168;i++)roll.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Stopped);
   assert(roll.available&&fabsf(roll.lean)<0.001f);
@@ -45,7 +45,7 @@ int main(){
   }
   assert(roll.available&&fabsf(roll.lean*57.2957795f-30.0f)<1.5f);
   for(int i=0;i<56*4;i++)roll.sample({0,0.5f,0.8660254f},{0.2f,0,0},1.f/56,Motion::Stopped);
-  assert(roll.available&&fabsf(roll.lean)<0.02f);
+  assert(roll.available&&fabsf(roll.lean*57.2957795f-30.0f)<1.5f);
   // v7.12.30 A 快速初始化：挂载有效即开始累计 ~0.5 秒加速度/陀螺均值，不再等 motion==Stopped 或绝对静止。
   Estimator hot;assert(makeMount({0,0,1},{0.2f,0,0},1,0,hot.mount));
   for(int i=0;i<27;i++)hot.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Moving);
@@ -56,7 +56,7 @@ int main(){
     hot.sample({0,sinf(a),cosf(a)},{30.2f,0,0},1.f/56,Motion::Moving);}
   assert(hot.available&&fabsf(hot.lean*57.2957795f-30.0f)<1.5f);
   for(int i=0;i<56*4;i++)hot.sample({0,0.5f,0.8660254f},{0.2f,0,0},1.f/56,Motion::Stopped);
-  assert(hot.available&&fabsf(hot.lean)<0.02f);
+  assert(hot.available&&fabsf(hot.lean*57.2957795f-30.0f)<1.5f);   // v7.12.37：停车不再归零
   // v7.12.30 B 抗振均值判据：交替抖动的陀螺/加速度仍算静止；持续斜坡加速不算。
   {Estimator sta;bool okB=false;
    for(int i=0;i<168;i++){float j=(i%2)?1.f:-1.f;okB=sta.stationary({0,j*0.05f,1},{4.1f+2*j,2.1f,0.25f});}
@@ -64,7 +64,7 @@ int main(){
    sta.resetQuiet();bool drift=false;
    for(int i=0;i<168;i++){float f=i*(0.18f/168);drift=sta.stationary({0,f,1},{0,0,0});}
    assert(!drift);}
-  // v7.12.30 C bodyGen：静止校正更新 bodyUp 时递增（上层据此写 NVS）。
+  // v7.12.30 C / v7.12.37：bodyGen 在首次无零点初始化（及手动 tare/校准）更新 bodyUp 时递增，上层据此写 NVS。
   {Estimator cg;assert(makeMount({0,0,1},{},1,0,cg.mount));
    for(int i=0;i<400;i++)cg.sample({0,0,1},{},1.f/56,Motion::Stopped);
    assert(cg.bodyGen>0&&fabsf(cg.bodyUp.z-1)<0.01f);}

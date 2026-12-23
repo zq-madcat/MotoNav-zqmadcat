@@ -9,11 +9,11 @@ using namespace GInstrument;
 int main() {
   Estimator e;assert(makeMount({0,0,1},{},1,0,e.mount));
   for(int i=0;i<168;i++)e.sample({0,0,1},{},1.f/56,Motion::Stopped);
-  // Gravity can be wrong without a preceding measured tilt (e.g. accumulated bias).
+  // v7.12.37 删除静止校正：up 被陀螺漂移带偏后，停车 5 秒也不会自动拉回（偏差保留，靠手动 tare 归零）。
   e.up=unit({0.02f,0,1});
   for(int i=0;i<56*5;i++)e.sample({0,0,1},{},1.f/56,Motion::Stopped);
-  assert(e.available&&fabsf(e.longitudinal)<0.01f);
-  // v7.12.34：Unknown 视同非行驶（允许静止校正）；行驶中(Moving)仍不得把持续小力慢慢折进重力。
+  assert(e.available&&fabsf(e.longitudinal+0.02f)<0.005f);
+  // v7.12.34：行驶中(Moving)不得把持续小力慢慢折进重力（静止校正已删，此条仍成立）。
   for(int i=0;i<56*60;i++)e.sample({0.005f,0,1},{},1.f/56,Motion::Moving);
   assert(e.available&&fabsf(e.longitudinal-0.005f)<0.0005f);
   // Lost attitude cannot be initialized from a constant force during motion or an unknown stop.
@@ -22,11 +22,14 @@ int main() {
     for(int i=0;i<56*5;i++)e.sample({0.2f,0,1},{},1.f/56,motion);
     assert(!e.initialized&&!e.available);
   }
-  // Replay the reported failure: 5 minutes of residual gyro bias while moving, followed by a trusted stop.
+  // 5 分钟残余陀螺零偏漂移：v7.12.37 删除静止校正后，停车 5 秒不再自动拉回；手动 tare 一次即可归零。
   for(int i=0;i<168;i++)e.sample({0,0,1},{},1.f/56,Motion::Stopped);
   for(int i=0;i<56*300;i++)e.sample({0,0,1},{0.08f,0.08f,0.08f},1.f/56,Motion::Moving);
   assert(fabsf(e.lateral)>0.1f||fabsf(e.longitudinal)>0.1f);
   for(int i=0;i<56*5;i++)e.sample({0,0,1},{0.08f,0.08f,0.08f},1.f/56,Motion::Stopped);
+  assert(e.available&&(fabsf(e.lateral)>0.1f||fabsf(e.longitudinal)>0.1f));   // 不再自动恢复
+  assert(e.tare());                                                             // 手动长按归零
+  for(int i=0;i<56*3;i++)e.sample({0,0,1},{0.08f,0.08f,0.08f},1.f/56,Motion::Stopped);
   assert(e.available&&fabsf(e.lateral)<0.01f&&fabsf(e.longitudinal)<0.01f);
   for(Motion motion:{Motion::Moving})for(float force:{0.05f,0.1f,0.2f,0.3f}) {
     Estimator t;assert(makeMount({0,0,1},{},1,0,t.mount));

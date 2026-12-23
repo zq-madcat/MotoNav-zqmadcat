@@ -92,7 +92,8 @@ GInstrument::Motion gCurrentMotion(){return gMotion.current(millis(),bleConnecte
 void gInvalidate(){
   gEstimator.reset();gQuiet.pose.reset();gOutput.valid=false;gStream.pending=false;++gResets;
 }
-// v7.12.30 C：车体竖直轴（倾角零点）持久化到 NVS 键 "gbod"——只在静止校正/手动归零/校准更新后写，
+// v7.12.30 C / v7.12.37：车体竖直轴（倾角零点）持久化到 NVS 键 "gbod"——只在首次无零点初始化/手动归零/校准更新后写，
+// （v7.12.37 删除静止校正后，不再有"停车 3 秒自动写 flash"）
 // 且姿态变化超过 ~0.6° 才落盘，避免静止循环反复写 flash。
 GInstrument::Vec gBodySaved{};uint32_t gBodySavedGen=0;
 void gBodyPersist(){
@@ -222,7 +223,7 @@ void gInstrumentSample(GInstrument::Vec av,GInstrument::Vec wv,uint32_t now,floa
       gCalibration=false;gCalibrationAuto=false;gAutoMount.finish();pendingInstrumentStatus=gInstrumentStatus();
     }
   }
-  // A failed attempt retains the saved mount; fresh stationary data rebuilds runtime gravity.
+  // A failed attempt retains the saved mount; runtime gravity is rebuilt by the 0.5 s quick init (no auto static correction since v7.12.37).
   if(!gCalibration){gEstimator.sample(av,wv,dt,motion);if(gEstimator.available&&!gSaturated)++gValidSamples;if(gState!=4)gState=gEstimator.available?2:gEstimator.mount.valid?1:0;}
   gBodyPersist();
 }
@@ -234,7 +235,8 @@ void gInstrumentTick(bool active){
   const bool calibrationAllowed=motion!=GInstrument::Motion::Moving;
   // v7.12.32：已校准过挂载（NVS 有 gmount2）就不再每次进 G 页自动重校——之前 gCalibration=true 会把
   // Estimator 的 0.5s 快速初始化整段跳过，手持震动时永远卡在 KEEP STILL。只有还没挂载（mount 无效）才自动校准。
-  // 漂移靠停车 3 秒静止校正 / 手动长按归零接管；重装换角度走手机 App 的 GC 校准入口。
+  // v7.12.37：删除"停车 3 秒静止校正"（鸿哥反馈太频繁且红灯停车会被静默改零点）——漂移不再自动纠正，
+  // 靠手动长按归零；重装换角度走手机 App 的 GC 校准入口；校准判据已放宽为 ~1 秒均值（见 CalibrationWindow）。
   const bool autoWaiting=gAutoMount.poll(visible,recording,motion)&&!gEstimator.mount.valid;
   if(gCalibration&&((gCalibrationAuto&&(!calibrationAllowed||(!visible&&!recording)))||(!gCalibrationAuto&&!calibrationAllowed))) {
     gCalibration=false;gQuiet.active=false;gState=gCalibrationAuto?(gEstimator.mount.valid?1:0):4;

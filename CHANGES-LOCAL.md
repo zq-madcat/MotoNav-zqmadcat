@@ -465,7 +465,7 @@ v7.12.23 实测发现：**行驶中打开 G 页拿不到倾角**——`Estimator
 - 测试：`tests/FixedPagesTest.cpp` 的 G 页断言改为新界面（文字/海拔 `--` 与超时/方位字母位置/无 CLEAR）。
 - 版本号 `v7.12.35-pages.175c.34`。
 
-### v7.12.36 —— G 页版面微调（指南针放大 + 海拔主位 + MAX 移到气泡下，当前版本）
+### v7.12.36 —— G 页版面微调（指南针放大 + 海拔主位 + MAX 移到气泡下）
 
 鸿哥看草图后的四轮调整定稿（草图 v4→v8）：
 - **指南针环放大**：环带 r=174..196 → **r=180..204**（宽 22→24），刻度同步（短 r180→186、长 →192）；字母外移到 r=192；
@@ -476,6 +476,30 @@ v7.12.23 实测发现：**行驶中打开 G 页拿不到倾角**——`Estimator
 - **倾角只留 MAX**：删除黄色当前角大字；`MAX %c %2d` 移到气泡下方 `y=338`、size 3，并**按峰值色阶着色**（`leanColor(leanMax)`）；无效时同位置显示状态文案。
 - 测试：`FixedPagesTest.cpp` 更新（分页点 444、只断言 MAX、不出现当前角文本）；本机无 C++ 编译器未实跑。
 - 版本号 `v7.12.36-pages.175c.35`。
+
+### v7.12.37 —— 删除自动静止校正 + 放宽挂载校准判据（当前版本）
+
+鸿哥反馈：圆屏装车把上震动大，挂载校准（`KEEP STILL - CALIBRATING`）很难完成；而且行驶中停车等红灯也会自动校准、太频繁。
+定案：① 校准不必精确，"大概"即可；② 不频繁校准，偏差大时长按归零一次。
+
+**删除了什么（回退关键）**
+1. `GInstrumentMath.h` `Estimator::sample()` 的**自动静止校正整段**（原 v7.12.30 B + v7.12.34）：
+   `if(motion!=Motion::Moving){ stationary(a,w); 连续 3 秒均值稳定 → runtimeBias=meanW; up=unit(meanA); bodyUp=up; makeMount() 调整 mount; ++bodyGen; }`
+   → 现在**停车/红灯/Unknown 都不会再改 `up` / `runtimeBias` / `bodyUp` / `mount`**。
+   倾角零点只来自：NVS `gbod`、首次无零点时的初始姿态、**手动长按 `tare()`**。
+2. `GInstrumentMath.h` 快速初始化：`if(norm(bodyUp)<0.5f)bodyUp=up;` → 加 `++bodyGen`（首次零点立即持久化，替代原静止校正的持久化路径）。
+3. `GInstrumentRuntime.h` `CalibrationWindow::sample()`：原「168 帧（3 秒）静止 + 前后半窗一致 + 均值陀螺<15dps + 单帧 |a|∈1±0.25g、|w|<60dps」
+   → 改为**连续 56 帧（~1 秒 @56Hz）加速度均值模长 ∈ 0.92–1.08g 即通过**；单帧模长 <0.6g 或 >1.4g 视为冲击清窗；不再看陀螺/半窗；
+   250ms 断档重置与 15 s 超时 / `continuous` 自动重来 保留。
+4. 测试跟随：`GInstrumentMathTest`（停车 4 秒不再把 30° 归零）、`GInstrumentRuntimeTest`（新的 1 秒窗口用例）、
+   `GInstrumentDriftTest`（不自动恢复，tare 恢复）、`GInstrumentRecoveryTest` **删掉**依赖静止校正的 recoverTilt / slowTilt / verticalRecovery 三个用例。
+5. `DeviceInstruments.h` 仅注释更新（逻辑不变）。
+
+**语义变化 / 代价**：陀螺漂移不再被自动纠正 —— 长时间骑行倾角零点会慢慢偏，觉得偏差大时长按上半屏一次（tare）即归零。
+**如何改回去**（万一不合用）：
+- 代码：`git revert <本提交>`，或 `git checkout 2d39cea -- firmware/boards/175/MotoNav/GInstrumentMath.h firmware/boards/175/MotoNav/GInstrumentRuntime.h firmware/boards/175/MotoNav/DeviceInstruments.h firmware/tests/GInstrumentMathTest.cpp firmware/tests/GInstrumentRuntimeTest.cpp firmware/tests/GInstrumentDriftTest.cpp firmware/tests/GInstrumentRecoveryTest.cpp`（回到 v7.12.36 行为）
+- 固件镜像：`firmware-build/MotoNav_universal_1.75_v7.12.36-pages.175c.35_panel0_app_0x10000.bin` 用 `motonav-flash.py flash` 烧回。
+- 版本号 `v7.12.37-pages.175c.36`。
 
 ---
 

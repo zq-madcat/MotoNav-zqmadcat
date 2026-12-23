@@ -82,7 +82,7 @@ struct Estimator {
         up=unit(ma);
         runtimeBias=norm(mount.bias)>0.05f?mount.bias:mw;
         initialized=true;
-        if(norm(bodyUp)<0.5f)bodyUp=up;        // 本次开机还没静止观测过（也没存过零点）：先用当前姿态
+        if(norm(bodyUp)<0.5f){bodyUp=up;++bodyGen;}   // v7.12.37：首次无零点时用当前姿态，并递增 bodyGen 让上层持久化
         resetQuiet();
       }else{
         // 未校准挂载：保留原静止路径（等挂载校准流程接管）。
@@ -94,26 +94,17 @@ struct Estimator {
     }
     Vec omega=mul(add(w,mul(runtimeBias,-1)),0.01745329252f);
     up=unit(add(up,mul(cross(omega,up),-dt)));
-    // Only an independent stop observation may turn acceleration into a gravity reference.
-    // v7.12.30 B：不再用瞬时 |omega|<0.03 当入场条件（震动瞬时角速度会把它挡掉），由 stationary 的均值判据把关。
-    // v7.12.34：Unknown（未连手机/App 不在前台）也当作非行驶，允许静止校正——否则手持/桌面晃动后 up 漂移永远回不来；
-    // 只有行驶中(Moving)禁止，保护压弯倾角与 G 值不被持续加速度污染。
-    if(motion!=Motion::Moving) {
-      bool quiet=stationary(a,w);
-      if(stable>0)quietSeconds+=dt;
-      if(quiet&&quietSeconds>=3-0.0001f) {
-        runtimeBias=meanW;up=unit(meanA);bodyUp=up;Mount adjusted;
-        if(mount.valid&&makeMount(up,meanW,mount.ref,mount.angle,adjusted))mount=adjusted;
-        ++bodyGen;resetQuiet();
-      }
-    }else resetQuiet();
+    // v7.12.37 删除自动静止校正：原 v7.12.30~34 会在 motion!=Moving、连续 3 秒均值稳定时
+    // 把 up/runtimeBias/bodyUp 悄悄改回当前重力（停车等红灯就被重设零点，鸿哥反馈太频繁）。
+    // 现在零点只来自三处：NVS 存档（gbod）、首次无零点时的初始姿态、手动长按 tare()。
+    // 代价：陀螺漂移不再自动纠正，偏差大时长按一次即可（鸿哥已确认）。
     if(!mount.valid)return;
     Vec f=horizontal(mount.forward,up);if(norm(f)<0.15f)return;
     f=unit(f);Vec right=unit(cross(f,up));
     Vec linear=add(a,mul(up,-1));
     lateral=dot(linear,right);longitudinal=dot(linear,f);available=true;
     // 侧倾角：车体竖直轴固定，向右压 θ 时重力 up 在车体右轴（forward × bodyUp）上的分量 = -sin(θ)，
-    // 所以取负号让「向右压为正」。俯仰不影响这个投影；停车重新观测会把 bodyUp 归零。
+    // 所以取负号让「向右压为正」。俯仰不影响这个投影；v7.12.37 起 bodyUp 只在首次初始化/手动 tare/校准时变。
     Vec bodyRight=unit(cross(mount.forward,bodyUp));
     float side=-dot(up,bodyRight);
     lean=asinf(side>1?1:side<-1?-1:side);
