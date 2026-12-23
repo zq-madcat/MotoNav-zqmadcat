@@ -124,6 +124,11 @@ void controlSendStatus() {
 void controlDrawLock() {
   const bool feedback=controlFeedbackUntil && int32_t(controlFeedbackUntil-millis())>0;
   if(!needFlush && !feedback)return;
+  // v7.12.40：G 页（page==3）跳过锁徽标擦除/绘制与反馈条。
+  // 实测发现：TouchLockBadge::erase() 的 fillRect(180,14,19,22,C_BLACK) 每次都盖掉 G 页环带顶部
+  // （12 点方向 x 180..198、y 14..35 —— 正是照片里"ALTITUDE 的 A 正上方"的固定缺口，连转过来的
+  // N/S 指针一起被涂掉）。G 页每 100ms 整屏重绘会自然清掉旧徽标，无需这里擦。
+  if(page==3)return;
   // v7.12.10-pages.175c.9：锁定徽标移到左上 CX-44，与蓝牙点、电池和百分比让出间距；
   // 先擦后画——锁定时画徽标，解锁时仅擦除，整屏重绘即使被跳过也不留残影。
   // 状态栏局部刷新的擦除矩形（CX-9 起）在徽标右侧，不会再误擦锁图标。

@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.39-pages.175c.38"   // v7.12.39：倾角即时初始化（首帧有效加速度即定 up，不再等 0.5 秒/±1.5% 窗口）
+#define FW_VERSION "v7.12.40-pages.175c.39"   // v7.12.40：修 G 页顶部缺口（controlDrawLock 的锁徽标擦除盖住环带）+ N/S 箭头放大
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;

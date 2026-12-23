@@ -37,10 +37,11 @@ void drawGInstrument() {
       char t[2]={dirs[i],0};
       printCentered(t,x,y-8,2,i==0?C_RED:0xC618);
       if(i==0||i==2) {   // N/S 三角指针（u=(s,-c) 为方位单位向量，p=(c,s) 为其垂线）
+        // v7.12.40：放大到顶点 r=222、底边 r=202、半宽 11（原 r=214 / r=203 / 半宽 7 太小）
         gfx->fillTriangle(
-          lroundf(CX+s*214),lroundf(CX-c*214),
-          lroundf(CX+s*203+c*7),lroundf(CX-c*203+s*7),
-          lroundf(CX+s*203-c*7),lroundf(CX-c*203-s*7),
+          lroundf(CX+s*222),lroundf(CX-c*222),
+          lroundf(CX+s*202+c*11),lroundf(CX-c*202+s*11),
+          lroundf(CX+s*202-c*11),lroundf(CX-c*202-s*11),
           i==0?C_RED:C_WHITE);
       }
     }
