@@ -159,8 +159,10 @@ import androidx.appcompat.app.AppCompatActivity
  *   v8.3.36 修复：清槽 #BGD 改为一条命令带多个槽位（原来多条同前缀被发送队列去重只发最后一条，
  *          导致对账卡在 4/20）；清槽后发 #BGL? 让圆屏重报清单；发图确认 12 秒超时重试；
  *          图库页/裁剪页顶部给状态栏留白
+ *   v8.3.37 配合固件 v7.12.35 新 G 页：连上蓝牙即独立订阅 GPS 海拔（MSL 优先、5 点均值 + 5 m 取整）
+ *          与方位传感器（旋转矢量，缺省退化 accel+mag），推 #A,#H；断连即停
  */
-const val APP_VERSION = "v8.3.36"
+const val APP_VERSION = "v8.3.37"
 
 class MainActivity : AppCompatActivity() {
     // ---------------- 配色（罪恶都市夜景：深紫黑底、霓虹粉、青色） ----------------
