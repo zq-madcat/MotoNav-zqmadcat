@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.35-pages.175c.34"   // v7.12.35：G 页改版为「海拔 + 水平气泡 + 指南针环」（ALTITUDE，无 G 点/SCALE/CLEAR）
+#define FW_VERSION "v7.12.36-pages.175c.35"   // v7.12.36：G 页微调（指南针环放大 + N/S 指针、海拔加大居中、气泡收窄下移、只留 MAX 在气泡下）
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;

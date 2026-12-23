@@ -123,11 +123,11 @@ int main(){
   altAt=fakeNow-16000;text.clear();drawGInstrument();assert(has("--")&&!has("320"));
   altitudeM=0;altAt=fakeNow;text.clear();drawGInstrument();assert(has("--"));
   altitudeM=-1;altAt=0;headingAt=0;
-  // 倾角：大字当前角 + 小字 MAX 峰值（L=左压 R=右压）；无 CLEAR，点按不再清峰值。
+  // 倾角（v7.12.36）：只显示 MAX 峰值（L=左压 R=右压），不再显示当前角；无 CLEAR，点按不再清峰值。
   reset(3);gOutput.update(1000,true,0.25f,0.5f,-33.0f);text.clear();drawGInstrument();
-  assert(has("MAX L 33")&&has("L 33"));
+  assert(has("MAX L 33")&&!has("L 33"));
   gOutput.update(1050,true,0.25f,0.5f,12.0f);text.clear();drawGInstrument();
-  assert(has("MAX L 33")&&has("R 12"));
+  assert(has("MAX L 33")&&!has("R 12"));
   gInstrumentTap(146,116);assert(gOutput.leanMax!=0);
   // v7.12.25 手动归零：上半屏长按 >=600ms 才生效（轻点不算），把当前姿态记为 0°；
   // v7.12.28 长按同时全清显示：黄点回中心（lateral/longitudinal=0）、轨迹与峰值归零。
@@ -143,14 +143,14 @@ int main(){
   // 不画底部横向点；首次显示、100ms 连续刷新、无数据重绘、换页返回后都在。
   auto dotAt=[&](int x,int y){return canvas.pixels[y*466+x];};
   auto gDotsVisible=[&](){
-    assert(dotAt(438,224)==0x4208&&dotAt(438,242)==C_WHITE);
+    assert(dotAt(444,224)==0x4208&&dotAt(444,242)==C_WHITE);   // v7.12.36 G 页指南针环扩大，点外移到 444
     assert(dotAt(213,444)==C_BLACK&&dotAt(233,444)==C_BLACK&&dotAt(253,444)==C_BLACK);
   };
   reset(3);gOutput.update(0,true,0.25f,0.5f);gState=2;text.clear();
   drawGInstrument();gDotsVisible();                                   // 首次显示
-  { // 右侧峰值文字右缘收在 x=431，与纵向点(x≥435)不重叠
-    const Text* r=nullptr;for(const auto&t:text)if(!r&&t.value.rfind("R ",0)==0)r=&t;
-    assert(r&&r->x+(int)r->value.length()*6/2<=431);
+  { // MAX 峰值文字右缘不碰到分页点（x=444，半径 3）
+    const Text* m=nullptr;for(const auto&t:text)if(!m&&t.value.rfind("MAX ",0)==0)m=&t;
+    assert(m&&m->x+(int)m->value.length()*6*3/2<=440);
   }
   fakeNow+=200;gInstrumentPageTick();gDotsVisible();                  // 持续刷新仍保留
   gOutput.update(0,false,0,0);gState=5;drawGInstrument();gDotsVisible(); // 无数据整屏重绘仍保留

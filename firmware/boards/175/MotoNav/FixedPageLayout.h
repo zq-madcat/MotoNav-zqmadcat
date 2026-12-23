@@ -37,7 +37,8 @@ inline void drawPageDots(int page, int detail, bool inNav) {
     }
   }
   if (page == 0 || page == 3) for (int i = 0; i < 2; i++) {
-    aaDisc(438, CX + (i * 2 - 1) * 9, 3, (page == 3) == (i == 1) ? C_WHITE : DOT_DIM);
+    // v7.12.36 G 页指南针环扩大到 r=204，分页点外移到 444；首页保持 438
+    aaDisc(page == 3 ? 444 : 438, CX + (i * 2 - 1) * 9, 3, (page == 3) == (i == 1) ? C_WHITE : DOT_DIM);
   }
   if (page == 1) for (int i = 0; i < 3; i++) {
     aaDisc(438, CX + (i - 1) * 18, 3, i == weatherRow(detail) ? C_WHITE : DOT_DIM);
