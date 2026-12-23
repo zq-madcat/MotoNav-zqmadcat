@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.38-pages.175c.37"   // v7.12.38：手动长按归零感应区改到屏幕中央（r≤100 圆内），提示改 HOLD CENTER: ZERO
+#define FW_VERSION "v7.12.39-pages.175c.38"   // v7.12.39：倾角即时初始化（首帧有效加速度即定 up，不再等 0.5 秒/±1.5% 窗口）
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;

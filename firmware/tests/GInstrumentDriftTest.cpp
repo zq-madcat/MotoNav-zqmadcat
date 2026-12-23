@@ -16,10 +16,11 @@ int main() {
   // v7.12.34：行驶中(Moving)不得把持续小力慢慢折进重力（静止校正已删，此条仍成立）。
   for(int i=0;i<56*60;i++)e.sample({0.005f,0,1},{},1.f/56,Motion::Moving);
   assert(e.available&&fabsf(e.longitudinal-0.005f)<0.0005f);
-  // Lost attitude cannot be initialized from a constant force during motion or an unknown stop.
+  // v7.12.39 即时初始化只看单帧模长：只有明显不像重力的帧（>1.6g，持续猛加速）会被跳过不初始化；
+  // 普通 0.5g~1.6g 内的帧（即使带小加速度或运动状态未知）第一帧就会初始化——这就是「不做校准」的语义。
   for(Motion motion:{Motion::Moving,Motion::Unknown}) {
     e.reset();
-    for(int i=0;i<56*5;i++)e.sample({0.2f,0,1},{},1.f/56,motion);
+    for(int i=0;i<56*5;i++)e.sample({1.5f,0,1},{},1.f/56,motion);
     assert(!e.initialized&&!e.available);
   }
   // 5 分钟残余陀螺零偏漂移：v7.12.37 删除静止校正后，停车 5 秒不再自动拉回；手动 tare 一次即可归零。

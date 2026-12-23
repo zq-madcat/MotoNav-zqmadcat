@@ -501,13 +501,28 @@ v7.12.23 实测发现：**行驶中打开 G 页拿不到倾角**——`Estimator
 - 固件镜像：`firmware-build/MotoNav_universal_1.75_v7.12.36-pages.175c.35_panel0_app_0x10000.bin` 用 `motonav-flash.py flash` 烧回。
 - 版本号 `v7.12.37-pages.175c.36`。
 
-### v7.12.38 —— 手动长按归零感应区改到屏幕中央（当前版本）
+### v7.12.38 —— 手动长按归零感应区改到屏幕中央
 
 鸿哥：「手动长按校正感应区域，请改到屏幕中间吧。这样操作合理一点。」
 - `PageNavigation.h` `gInstrumentTap()`：长按（≥600 ms）感应区由「上半屏 `y<200`」改为**以屏幕圆心为心、半径 100px 的圆内**（覆盖中央海拔大字区，`G_HOLD_R=100`）；圆外点击/长按均无动作。判定在 `touchVectorToCanvas` 换算后的画布坐标上做。
 - 提示文字 `HOLD TOP: ZERO` → **`HOLD CENTER: ZERO`**（y=118 不变，16 字符 ×6 = 96 px 放得下）。
 - `FixedPagesTest.cpp`：断言文字改 `HOLD CENTER: ZERO`；长按用例改中心坐标（233,233），并补「屏幕上方 (233,366→画布 y=100) 长按不触发」。
 - 版本号 `v7.12.38-pages.175c.37`。
+
+### v7.12.39 —— 倾角「即时初始化」：去掉 0.5 秒/±1.5% 等待（当前版本）
+
+鸿哥手持测试：G 页水平倾角很难出来（一直 `WAITING FOR STATIONARY`）。根因：v7.12.30 A 的快速初始化要求
+0.5 秒窗口均值 `|meanA|-1| < 0.015`（±1.5%，约 0.86°），手持晃动均值常在 1.00±0.02~0.05g，永远过不了；且 `motion` 变化会清零重来。
+鸿哥定：**G 页已不显示加速度，倾角只要"大概"，不必等校准。**
+
+改动（`GInstrumentMath.h` `Estimator::sample()` 的 `if(!initialized)` → `mount.valid` 分支）：
+- 删除 0.5 秒窗口（quickA/quickW/quickT/quickN）、`|meanA|-1|<0.015` 判据、`motion!=quickMotion` 清零；
+- **第一帧模长在 0.5g~1.6g 的加速度即定 `up=unit(a)`，零等待出数**；明显不像重力的单帧（<0.5g / >1.6g）跳过等下一帧；
+- 陀螺零偏：优先 `mount.bias`（App 校准存的值），否则取该帧 `w`（原来取窗口均值）；
+- `bodyUp`：仍只在无零点时用当前姿态并 `++bodyGen` 持久化；手动长按 `tare()` 不变。
+- 测试：`GInstrumentMathTest`（hot 改"第一帧即初始化"、0.3g→1.5g 用例、hardware 用显式 bias）、`GInstrumentDriftTest`（>1.6g 才跳过；普通帧第一帧就初始化）同步；**本机无 C++ 编译器，tests 未实跑**。
+- 画面不变（继续用 v7.12.38 界面）。
+- 版本号 `v7.12.39-pages.175c.38`。
 
 ---
 

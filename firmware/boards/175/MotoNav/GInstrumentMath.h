@@ -70,17 +70,16 @@ struct Estimator {
     else aFilt=add(aFilt,mul(add(a,mul(aFilt,-1)),0.06f));
     if(!initialized){
       if(mount.valid){
-        // v7.12.30 A 快速初始化：挂载有效就立刻开始累计，不再要求 motion==Stopped 或 3 秒绝对静止。
-        // 用 ~0.5 秒的加速度矢量均值做初始重力（发动机振动被平均掉）；陀螺零偏优先取校准保存值，
-        // 未保存（极小）时取窗口均值。直行/静止时准；若在压弯中进入，当前姿态会被当成零点。
-        if(motion!=quickMotion){quickA={};quickW={};quickT=0;quickN=0;quickMotion=motion;}
-        quickA=add(quickA,a);quickW=add(quickW,w);++quickN;quickT+=dt;
-        if(quickT<0.5f)return;
-        Vec ma=mul(quickA,1.0f/quickN),mw=mul(quickW,1.0f/quickN);
-        quickA={};quickW={};quickT=0;quickN=0;
-        if(fabsf(norm(ma)-1)>=0.015f)return;   // 明显不是纯重力（持续加速等）：重新累计下一窗
-        up=unit(ma);
-        runtimeBias=norm(mount.bias)>0.05f?mount.bias:mw;
+        // v7.12.39 即时初始化（鸿哥：G 页已不需要显示加速度，倾角只要"大概"）：
+        // 不再等 0.5 秒窗口、不再要求 |均值|−1|<1.5%、不再因 motion 变化清零重来；
+        // 第一帧模长在 0.5g~1.6g 的加速度即当重力方向定 up，零等待出数（原来 0.5 秒窗口 + ±1.5% 判据
+        // 手持晃动时几乎永远过不了，一直停在 WAITING FOR STATIONARY）。
+        // 明显不像重力的单帧（磕碰/猛加速/手甩，<0.5g 或 >1.6g）跳过等下一帧。
+        // 代价：第一帧若恰在甩手/加速中，零点会偏几度且不会自动纠正——长按屏幕中央 tare 归零。
+        const float an=norm(a);
+        if(!(an>0.5f&&an<1.6f))return;
+        up=unit(a);
+        runtimeBias=norm(mount.bias)>0.05f?mount.bias:w;
         initialized=true;
         if(norm(bodyUp)<0.5f){bodyUp=up;++bodyGen;}   // v7.12.37：首次无零点时用当前姿态，并递增 bodyGen 让上层持久化
         resetQuiet();

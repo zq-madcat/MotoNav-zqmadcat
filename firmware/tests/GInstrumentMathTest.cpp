@@ -14,13 +14,14 @@ int main(){
   assert(InstrumentCommands::pair("BS,1,20","BS,",a,b)&&a==1&&b==20);
   for(const char *bad:{"BS,4294967297,20","BS,1,4294967316","BS,-1,20","BS,+1,20","BS, 1,20","BS,1,20x","BS,1,","BS,,20","BS,00000,20"})
     assert(!InstrumentCommands::pair(bad,"BS,",a,b));
-  Estimator hardware;assert(makeMount({-0.079f,-0.088f,0.998f},{},1,0,hardware.mount));
+  Estimator hardware;assert(makeMount({-0.079f,-0.088f,0.998f},{4.1f,2.1f,0.25f},1,0,hardware.mount));
   for(int i=0;i<168;i++)hardware.sample({-0.079f+(i%3-1)*0.001f,-0.088f,0.998f},{4.1f+(i%5-2)*0.04f,2.1f+(i%3-1)*0.04f,0.25f+(i%5-2)*0.06f},1.f/56,Motion::Stopped);
   assert(hardware.available&&fabsf(hardware.runtimeBias.x-4.1f)<0.02f&&fabsf(hardware.lateral)<0.01f&&fabsf(hardware.longitudinal)<0.01f);
   hardware.reset();for(int i=0;i<336;i++)hardware.sample({0,0,1},{4.1f+(i%2?2:-2),2.1f,0.25f},1.f/56,Motion::Stopped);
-  // v7.12.30：挂载有效即快速初始化（不再要求逐帧安静）；交替 ±2dps 视为震动可容忍，均值稳定后被静止校正采纳。
+  // v7.12.39 即时初始化：挂载有效时第一帧有效加速度即定 up（不再等 0.5 秒窗口）。
   assert(hardware.initialized&&fabsf(hardware.runtimeBias.x-4.1f)<0.05f);
-  hardware.reset();for(int i=0;i<336;i++)hardware.sample({0.3f,0,1},{4.1f,2.1f,0.25f},1.f/56,Motion::Stopped);assert(!hardware.initialized);
+  // 单帧模长 >1.6g 的持续加速度会被跳过，不用于初始化。
+  hardware.reset();for(int i=0;i<336;i++)hardware.sample({1.5f,0,1},{4.1f,2.1f,0.25f},1.f/56,Motion::Stopped);assert(!hardware.initialized);
   Estimator e;assert(makeMount({0,0,1},{},1,0,e.mount));
   for(int i=0;i<168;i++)e.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Stopped);
   assert(e.available&&fabsf(e.lateral)<0.001f&&fabsf(e.longitudinal)<0.001f);
@@ -46,11 +47,9 @@ int main(){
   assert(roll.available&&fabsf(roll.lean*57.2957795f-30.0f)<1.5f);
   for(int i=0;i<56*4;i++)roll.sample({0,0.5f,0.8660254f},{0.2f,0,0},1.f/56,Motion::Stopped);
   assert(roll.available&&fabsf(roll.lean*57.2957795f-30.0f)<1.5f);
-  // v7.12.30 A 快速初始化：挂载有效即开始累计 ~0.5 秒加速度/陀螺均值，不再等 motion==Stopped 或绝对静止。
+  // v7.12.39 即时初始化：挂载有效时第一帧有效加速度即定 up（不再等 0.5 秒窗口或 ±1.5% 均值判据）。
   Estimator hot;assert(makeMount({0,0,1},{0.2f,0,0},1,0,hot.mount));
-  for(int i=0;i<27;i++)hot.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Moving);
-  assert(!hot.initialized);
-  for(int i=0;i<4;i++)hot.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Moving);
+  hot.sample({0,0,1},{0.2f,0,0},1.f/56,Motion::Moving);
   assert(hot.initialized&&hot.available&&fabsf(hot.lean)<0.001f&&fabsf(hot.runtimeBias.x-0.2f)<0.02f);
   for(int i=1;i<=56;i++){float a=i*(30.0f/56)*0.01745329252f;
     hot.sample({0,sinf(a),cosf(a)},{30.2f,0,0},1.f/56,Motion::Moving);}
@@ -93,7 +92,7 @@ int main(){
   e.sample({4,0,1},{},1.f/56,Motion::Stopped);assert(!e.available&&!e.initialized);
   e.sample({std::numeric_limits<float>::quiet_NaN(),0,1},{},1.f/56,Motion::Stopped);assert(!e.available);
   e.sample({0,0,1},{512,0,0},1.f/56,Motion::Stopped);assert(!e.available);
-  for(int i=0;i<168;i++)e.sample({0.3f,0,1},{5,0,0},1.f/56,Motion::Stopped);assert(!e.initialized);
+  for(int i=0;i<168;i++)e.sample({1.5f,0,1},{5,0,0},1.f/56,Motion::Stopped);assert(!e.initialized);
   Mount m;assert(!makeMount({0,0,1},{},0,0,m));
   assert(makeMount({0,0,1},{},1,90,m));assert(fabsf(m.forward.y+1)<0.001f);
   assert(!makeMount({0,0,1},{},3,0,m));assert(!makeMount({0,0,1},{},1,360,m));
