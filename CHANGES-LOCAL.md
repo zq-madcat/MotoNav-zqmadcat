@@ -477,7 +477,7 @@ v7.12.23 实测发现：**行驶中打开 G 页拿不到倾角**——`Estimator
 - 测试：`FixedPagesTest.cpp` 更新（分页点 444、只断言 MAX、不出现当前角文本）；本机无 C++ 编译器未实跑。
 - 版本号 `v7.12.36-pages.175c.35`。
 
-### v7.12.37 —— 删除自动静止校正 + 放宽挂载校准判据（当前版本）
+### v7.12.37 —— 删除自动静止校正 + 放宽挂载校准判据
 
 鸿哥反馈：圆屏装车把上震动大，挂载校准（`KEEP STILL - CALIBRATING`）很难完成；而且行驶中停车等红灯也会自动校准、太频繁。
 定案：① 校准不必精确，"大概"即可；② 不频繁校准，偏差大时长按归零一次。
@@ -500,6 +500,14 @@ v7.12.23 实测发现：**行驶中打开 G 页拿不到倾角**——`Estimator
 - 代码：`git revert <本提交>`，或 `git checkout 2d39cea -- firmware/boards/175/MotoNav/GInstrumentMath.h firmware/boards/175/MotoNav/GInstrumentRuntime.h firmware/boards/175/MotoNav/DeviceInstruments.h firmware/tests/GInstrumentMathTest.cpp firmware/tests/GInstrumentRuntimeTest.cpp firmware/tests/GInstrumentDriftTest.cpp firmware/tests/GInstrumentRecoveryTest.cpp`（回到 v7.12.36 行为）
 - 固件镜像：`firmware-build/MotoNav_universal_1.75_v7.12.36-pages.175c.35_panel0_app_0x10000.bin` 用 `motonav-flash.py flash` 烧回。
 - 版本号 `v7.12.37-pages.175c.36`。
+
+### v7.12.38 —— 手动长按归零感应区改到屏幕中央（当前版本）
+
+鸿哥：「手动长按校正感应区域，请改到屏幕中间吧。这样操作合理一点。」
+- `PageNavigation.h` `gInstrumentTap()`：长按（≥600 ms）感应区由「上半屏 `y<200`」改为**以屏幕圆心为心、半径 100px 的圆内**（覆盖中央海拔大字区，`G_HOLD_R=100`）；圆外点击/长按均无动作。判定在 `touchVectorToCanvas` 换算后的画布坐标上做。
+- 提示文字 `HOLD TOP: ZERO` → **`HOLD CENTER: ZERO`**（y=118 不变，16 字符 ×6 = 96 px 放得下）。
+- `FixedPagesTest.cpp`：断言文字改 `HOLD CENTER: ZERO`；长按用例改中心坐标（233,233），并补「屏幕上方 (233,366→画布 y=100) 长按不触发」。
+- 版本号 `v7.12.38-pages.175c.37`。
 
 ---
 

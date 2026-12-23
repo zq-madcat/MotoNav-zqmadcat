@@ -46,9 +46,9 @@ void drawGInstrument() {
     }
   }
 
-  // 顶部：标题 + 长按归零提示（上半屏 y<200 长按 600ms = tare + 全清）
+  // 顶部：标题 + 长按归零提示（v7.12.38：长按屏幕中央 r≤100 圆内 600ms = tare + 全清）
   printCentered("ALTITUDE",CX,94,2,C_CYAN);
-  printCentered("HOLD TOP: ZERO",CX,118,1,C_GREY);
+  printCentered("HOLD CENTER: ZERO",CX,118,1,C_GREY);
 
   // 海拔大字（无单位，进入即米）：size 11、y=176（视觉中心 ≈ 屏幕中心略上）；15 s 内更新且 >0 才显示，否则 --
   if(altAt&&uint32_t(now-altAt)<ALT_TIMEOUT_MS&&altitudeM>0) {
@@ -412,16 +412,18 @@ void dragAbort() {
 }
 
 // 将触摸点换算到画布坐标。
-// v7.12.35：G 页去掉 CLEAR/SCALE 胶囊——只保留"上半屏（y<200）长按 ≥600ms = 手动归零"（tare + 全清）；
-// 其余轻点/下半屏点击均无动作。
+// v7.12.35：G 页去掉 CLEAR/SCALE 胶囊——只保留"长按 ≥600ms = 手动归零"（tare + 全清）；
+// v7.12.38：感应区从"上半屏（y<200）"改到**屏幕中央**（以圆心为心、半径 100px 的圆内，覆盖海拔大字），
+// 车把上更好按、不靠边；圆外点击/长按均无动作。
+#define G_HOLD_R 100
 void gInstrumentTap(int x,int y,unsigned long holdMs=0) {
   float dx=x-CX,dy=y-CX;touchVectorToCanvas(dx,dy);x=lroundf(CX+dx);y=lroundf(CX+dy);
-  if(y<200) {
-    if(holdMs<600)return;
-    if(gEstimator.tare()){
-      gOutput.clear();gOutput.lateral=0;gOutput.longitudinal=0;   // 倾角零点、MAX 峰值全清
-      drawGInstrument();
-    }
+  const int gx=x-CX,gy=y-CX;
+  if(gx*gx+gy*gy>G_HOLD_R*G_HOLD_R)return;
+  if(holdMs<600)return;
+  if(gEstimator.tare()){
+    gOutput.clear();gOutput.lateral=0;gOutput.longitudinal=0;   // 倾角零点、MAX 峰值全清
+    drawGInstrument();
   }
 }
 

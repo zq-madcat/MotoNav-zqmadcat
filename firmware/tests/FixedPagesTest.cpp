@@ -111,7 +111,7 @@ int main(){
   // v7.12.35 G 页改版：海拔大字 + 倾角行 + 底部气泡 + 指南针环；无 G 点/SCALE/CLEAR。
   reset(3);gOutput.update(0,true,0.25f,0.5f);gState=2;altitudeM=-1;altAt=0;headingDeg=-1;headingAt=0;
   drawGInstrument();
-  assert(has("ALTITUDE")&&has("HOLD TOP: ZERO")&&has("--"));
+  assert(has("ALTITUDE")&&has("HOLD CENTER: ZERO")&&has("--"));
   assert(!has("G METER")&&!has("CLEAR")&&!has("SCALE"));
   // 海拔到数（15 s 内且 >0）显示整数；超时或 <=0 显示 --
   altitudeM=320;altAt=fakeNow;headingDeg=330;headingAt=fakeNow;text.clear();drawGInstrument();
@@ -133,8 +133,9 @@ int main(){
   // v7.12.28 长按同时全清显示：黄点回中心（lateral/longitudinal=0）、轨迹与峰值归零。
   gEstimator.mount.valid=true;gEstimator.initialized=true;gEstimator.up={0,0.5f,0.8660254f};
   reset(3);gOutput.update(2000,true,0.25f,0.5f,30.0f);
-  gInstrumentTap(233,366,300);assert(fabsf(gOutput.lean-30.0f)<0.01f);
-  gInstrumentTap(233,366,650);
+  gInstrumentTap(233,233,300);assert(fabsf(gOutput.lean-30.0f)<0.01f);   // v7.12.38：中心轻点（<600ms）不算
+  gInstrumentTap(233,366,650);assert(fabsf(gOutput.lean-30.0f)<0.01f);   // 屏幕上方（不在中心 r≤100 圆内）长按不算
+  gInstrumentTap(233,233,650);                                           // 中心长按 → 归零
   assert(gOutput.lean==0&&gOutput.leanMax==0&&fabsf(gEstimator.lean)<0.001f&&fabsf(gEstimator.bodyUp.y-0.5f)<0.001f);
   assert(gOutput.count==0&&gOutput.accel==0&&gOutput.lateral==0&&gOutput.longitudinal==0);
   gOutput.update(100,false,0,0);gState=5;text.clear();drawGInstrument();assert(has("G DATA UNAVAILABLE"));
