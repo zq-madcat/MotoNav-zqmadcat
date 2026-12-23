@@ -5,7 +5,7 @@
 - **上游项目**：[Koo0527/New-MotoNav](https://github.com/Koo0527/New-MotoNav)
   （更早的原始仓库 `zyn950929/MotoNav` 已被作者删除，账号公开仓库已清零；本仓库基线取自上述镜像）
 - **基线版本**：`8.3.26`（安卓普通版 `versionCode 130`）
-- **当前版本**：`8.3.36`（安卓普通版 `versionCode 140`）
+- **当前版本**：`8.3.37`（安卓普通版 `versionCode 141`）
 - **许可**：[非商业使用条款](LICENSE.md)（沿用上游，未做任何修改）
 
 按上游许可要求，本文件用于**明确标注修改内容**。
@@ -170,6 +170,20 @@ v8.3.29 选图后是自动按几何中心裁切，原图主体不在正中时没
 | `BgFeeder.kt` | 修改 | `reconcile()` 清槽改为一条 `#BGD,0,1,5,...` 批量命令（固件 v7.12.22 支持），清槽后 500ms 发 `#BGL?` 让圆屏重报清单确认/续对账；`clear()` 同样一条清全部槽；`pump()` 加 12 秒确认超时（`ACK_TIMEOUT_MS`，带代次 `inFlightGen` 防误伤）：超时取消残余分片、重发一次；`reconcile()` 遇 `busy` 自动 250ms 后重试 |
 | `BgGalleryActivity.kt` / `BgCropActivity.kt` | 修改 | 顶部 `setPadding(0, statusBarHeight(), 0, 0)`（Android 15 / targetSdk 35 强制 edge-to-edge，之前标题和「多选」被系统状态栏盖住） |
 | `app/build.gradle.kts` | 修改 | 版本号 140 / 8.3.36 |
+
+---
+
+## 版本 8.3.37（2026-12-23）—— G 页海拔 + 指南针数据源
+
+配合固件 v7.12.35（G 页改版为「海拔 + 水平气泡 + 指南针环」）。**连上蓝牙就推送，不依赖高德导航会话**。
+
+| 文件 | 类型 | 说明 |
+|---|---|---|
+| `Altimeter.kt` | 新增 | 独立订阅模块：① 海拔 = `LocationManager(GPS)` 的 MSL 海拔（API 31+ 有则用 `mslAltitudeMeters`，否则 `altitude`），5 点滑动平均 + 5 m 取整，变化才发 `#A,<米>`，每 4 s 心跳重发；② 方位 = `TYPE_ROTATION_VECTOR`（缺省退化 加速度+磁场）算 azimuth 0..359，变化 ≥3° 即时发 `#H,<度>`，每 2 s 心跳重发；异常值（NaN/越界/≤0）丢弃；用 `BleLink.sendEvent`（不缓存、不重放旧值） |
+| `BleLink.kt` | 修改 | `resendAll()` 末尾 `Altimeter.start(...)`（配对验证通过且就绪即启动，幂等）；`closeCurrent()` 开头 `Altimeter.stop()`（断连即停） |
+| `app/build.gradle.kts` | 修改 | 版本号 141 / 8.3.37 |
+
+权限沿用现有 `ACCESS_FINE_LOCATION` + `NavService` 前台服务（`FOREGROUND_SERVICE_TYPE_LOCATION`），无需新增权限。
 
 ---
 
@@ -425,7 +439,7 @@ v7.12.23 实测发现：**行驶中打开 G 页拿不到倾角**——`Estimator
 - 说明：压弯稳态 `a ≈ up` → G 点本来就在中心，倾角看气泡；本次放大的是加减速/颠簸幅度。
 - 版本号 `v7.12.33-pages.175c.32`。
 
-### v7.12.34 —— Unknown 也允许静止校正（方案 1，当前版本）
+### v7.12.34 —— Unknown 也允许静止校正（方案 1）
 
 - 反馈「晃动圆屏黄点逐渐跑偏、回不来，只能手动归零」：黄点 = `a − up` 投影，`up` 是陀螺积分；晃动积累误差后 `up` 偏离重力。
   自动纠正只在 `motion==Stopped` 的停止校正里做；**未连手机/App 不在前台时 `motion=Unknown`，这一路完全不校正** → 只能长按 tare。
@@ -435,6 +449,21 @@ v7.12.23 实测发现：**行驶中打开 G 页拿不到倾角**——`Estimator
 - 语义变更：Unknown 视同非行驶，持续 3 秒以上的恒定小加速度在 Unknown 下会被当作重力（约 <3.5% 等效）；骑行导航/记录时手机会报 Moving，严格策略不受影响。
 - 测试：`GInstrumentDriftTest` 三处「Unknown 不折力/不漂移」断言改用 `Motion::Moving`；其余不变。
 - 版本号 `v7.12.34-pages.175c.33`。
+
+### v7.12.35 —— G 页改版：海拔 + 水平气泡 + 指南针环（当前版本）
+
+- 鸿哥实路反馈「G 点跑一段路后仍不能回原点，动态加速数据没多大用」→ 整页改版，**删掉 G 点表盘/轨迹/ACCEL/BRAKE/L/R 峰值/SCALE/CLEAR**。
+- 新界面（466 圆屏，自上而下）：外围**指南针环**（环带 r=174..196，每 15° 刻度、45° 长刻度；N/E/S/W 字母随朝向绕环转，N 红）；
+  标题 `ALTITUDE` → 提示 `HOLD TOP: ZERO` → **海拔大字**（size 8，无单位）→ 倾角行 `R 12`（色阶）+ `MAX R 31` →
+  底部**水平气泡** 270×28（±45° 满格，1°=2.6px）；右侧分页点在环外（r≈205）不变。
+- 协议新增两条（`#` 开头未占用，旧固件 `if(m.startsWith("#")) return;` 自动忽略，兼容）：
+  - `#A,<米>` → `altitudeM`/`altAt`；**15 s 超时或 <=0 显示 `--`**（灰色）。
+  - `#H,<度>` → `headingDeg`/`headingAt`（0..359，自动归一）；**5 s 超时只画环带，不画刻度/字母**。
+- 触控：删掉 CLEAR/SCALE 点击；保留**上半屏（y<200）长按 ≥600ms = tare + 全清**。
+- 新增变量在 `src/core/DeviceContext.h`；解析在 `src/protocol/CommandReceiver.h`；绘制与触控在 `src/pages/PageNavigation.h`。
+- 数据由安卓 App 独立订阅（系统定位 GPS 海拔 + 旋转矢量方位角，连上蓝牙即推送，不依赖高德导航会话）。
+- 测试：`tests/FixedPagesTest.cpp` 的 G 页断言改为新界面（文字/海拔 `--` 与超时/方位字母位置/无 CLEAR）。
+- 版本号 `v7.12.35-pages.175c.34`。
 
 ---
 

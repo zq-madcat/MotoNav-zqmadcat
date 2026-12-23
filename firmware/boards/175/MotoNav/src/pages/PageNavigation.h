@@ -6,100 +6,76 @@
 extern GInstrument::Estimator gEstimator;
 extern GInstrument::Output gOutput;
 extern int gState;
-// v7.12.33（B 方案）：G 点/轨迹量程档位改为 0.25 / 0.5 / 1.0 g，默认 0.5g——
-// 日常 0.1~0.3g 的加减速走盘半径的 20~60%（原 1.0g 默认只有 10~30%）；2.0g 档街道用不上，换成 0.25g 灵敏档。
-unsigned gScaleIndex=1;   // 0 = 0.25g，1 = 0.5g（默认），2 = 1.0g
-float gDisplayScale(){return gScaleIndex==0?0.25f:gScaleIndex==1?0.5f:1.0f;}
 static inline uint16_t leanColor(float deg){float a=fabsf(deg);return a>=40?C_RED:a>=25?C_ORANGE:C_YELLOW;}
+// v7.12.35 G 页重做：海拔大字为主视觉 + 底部水平气泡 + 外围指南针环（ALTITUDE，无 G 点/SCALE/CLEAR）。
+// 数据：altitudeM/altAt（#A,<米>，15 s 超时显示 --）、headingDeg/headingAt（#H,<度>，5 s 超时不画字母）。
+#define ALT_TIMEOUT_MS 15000
+#define HEAD_TIMEOUT_MS 5000
 void drawGInstrument() {
   gfx->fillScreen(C_BLACK);onWaitScreen=false;frameIsMap=false;
-  const int cy=222,radius=110;const float scale=gDisplayScale();
+  const uint32_t now=millis();
   char label[40];
 
-  // v7.12.26 版面重做：标题/提示 → 左右峰值指标 → 圆形表盘（刻度/轨迹/倾角指针）→ 操作胶囊 → 倾角大字。
-  printCentered("G METER",CX,24,2,C_CYAN);
-  gfx->drawFastHLine(CX-113,31,58,0x3186);gfx->drawFastHLine(CX+55,31,58,0x3186);
-  printCentered("HOLD TOP: ZERO",CX,46,1,C_GREY);   // 上半屏长按 600ms = 手动归零
-  printCentered("ACCEL",100,60,1,C_GREY);
-  snprintf(label,sizeof(label),"%.2fg",gOutput.accel);printCentered(label,100,72,2,C_WHITE);
-  printCentered("BRAKE",366,60,1,C_GREY);
-  snprintf(label,sizeof(label),"%.2fg",gOutput.brake);printCentered(label,366,72,2,C_WHITE);
+  // 外围指南针环：环带 r=174..196（宽 22），每 15° 刻度（45° 长刻度）；N/E/S/W 随朝向绕环转
+  // （屏幕上位置 = 方位角 - 当前朝向；N 红、其余浅灰）。无朝向数据只画环带，不画刻度/字母。
+  for(int r=175;r<=195;r++)gfx->drawCircle(CX,CX,r,0x18E3);
+  gfx->drawCircle(CX,CX,174,0x39E7);gfx->drawCircle(CX,CX,196,0x39E7);
+  if(headingAt&&uint32_t(now-headingAt)<HEAD_TIMEOUT_MS) {
+    for(int a=15;a<360;a+=15) {
+      if((a%90)==0)continue;                                       // N/E/S/W 四个位置留给字母
+      const float rad=a*0.01745329252f;const float s=sinf(rad),c=cosf(rad);
+      const int r1=(a%45)==0?183:179;
+      gfx->drawLine(lroundf(CX+s*174),lroundf(CX-c*174),lroundf(CX+s*r1),lroundf(CX-c*r1),0x52AA);
+    }
+    static const char dirs[4]={'N','E','S','W'};
+    for(int i=0;i<4;i++) {
+      float th=(i*90-headingDeg)*0.01745329252f;
+      int x=lroundf(CX+sinf(th)*185),y=lroundf(CX-cosf(th)*185);
+      char t[2]={dirs[i],0};
+      printCentered(t,x,y-8,2,i==0?C_RED:0xC618);
+    }
+  }
 
-  // 表盘：外环 + 每 10° 刻度（30° 主刻度）+ 内参考环 + 参考点线圈 + 淡十字
-  gfx->drawCircle(CX,cy,radius,0x5AEB);
-  gfx->drawCircle(CX,cy,radius-6,0x2124);
-  for(int a=0;a<360;a+=10) {
-    float ar=a*0.01745329252f;float sn=sinf(ar),cs=cosf(ar);
-    const bool major=(a%30)==0;
-    const int ri=major?radius-7:radius-3;
-    gfx->drawLine(lroundf(CX+sn*ri),lroundf(cy-cs*ri),lroundf(CX+sn*radius),lroundf(cy-cs*radius),major?0x6B6D:0x39E7);
-  }
-  for(int a=0;a<360;a+=12) {
-    float ar=a*0.01745329252f;
-    gfx->drawPixel(lroundf(CX+sinf(ar)*55),lroundf(cy-cosf(ar)*55),0x2945);
-  }
-  gfx->drawFastHLine(CX-94,cy,189,0x18E3);gfx->drawFastVLine(CX,cy-94,189,0x18E3);
+  // 顶部：标题 + 长按归零提示（上半屏 y<200 长按 600ms = tare + 全清）
+  printCentered("ALTITUDE",CX,70,2,C_CYAN);
+  printCentered("HOLD TOP: ZERO",CX,96,1,C_GREY);
 
-  // 轨迹（5 秒白线渐隐）
-  auto point=[&](float x,float y,int &px,int &py){
-    float length=sqrtf(x*x+y*y);float k=length>scale?scale/length:1;
-    px=lroundf(CX+x*k*(radius-6)/scale);py=lroundf(cy-y*k*(radius-6)/scale);
-  };
-  bool previous=false;int oldX=0,oldY=0;const uint32_t now=millis();
-  for(unsigned i=0;i<gOutput.count;i++) {
-    const auto &v=gOutput.trail[(gOutput.head+100-gOutput.count+i)%100];
-    if(!v.valid||uint32_t(now-v.at)>=5000){previous=false;continue;}
-    int x,y;point(v.lateral,v.longitudinal,x,y);
-    uint16_t white=blend565(C_WHITE,C_BLACK,int(uint32_t(now-v.at)*180/5000));
-    if(previous)gfx->drawLine(oldX,oldY,x,y,white);
-    oldX=x;oldY=y;previous=true;
-  }
-  // 当前 G 点（黄点带光晕）；v7.12.27 起倾角指针改为底部水平仪气泡，盘上不再画指针
+  // 海拔大字（无单位，进入即米）：15 s 内更新且 >0 才显示，否则 --
+  if(altAt&&uint32_t(now-altAt)<ALT_TIMEOUT_MS&&altitudeM>0) {
+    snprintf(label,sizeof(label),"%d",altitudeM);
+    printCentered(label,CX,114,8,C_WHITE);
+  } else printCentered("--",CX,114,8,C_GREY);
+
+  // 倾角读数：当前角（色阶 <25 黄 / >=25 橙 / >=40 红）+ MAX 峰值；无效显示状态文案
   if(gOutput.valid) {
-    int x,y;point(gOutput.lateral,gOutput.longitudinal,x,y);
-    aaDisc(x,y,10,0x4208);aaDisc(x,y,6,C_YELLOW);aaDisc(x,y,2,C_WHITE);
-  }
-  // 左右加速度峰值（保持单行，右缘 <=431 给右侧分页点让位）
-  snprintf(label,sizeof(label),"L %.2f",gOutput.left);printCentered(label,63,216,2,C_WHITE);
-  snprintf(label,sizeof(label),"R %.2f",gOutput.right);
-  { const int w=(int)strlen(label)*6*2; printCentered(label,431-w/2,216,2,C_WHITE); }
-
-  // 操作胶囊：左=换量程 SCALE，右=清峰值 CLEAR（点击区 y 328..376）
-  gfx->drawRoundRect(CX-149,338,144,22,11,0x630C);
-  gfx->drawRoundRect(CX+5,338,144,22,11,0x630C);
-  printCentered(gScaleIndex==0?"SCALE 0.25g":gScaleIndex==1?"SCALE 0.5g":"SCALE 1.0g",CX-77,341,2,0xC618);
-  printCentered("CLEAR",CX+77,341,2,0xC618);
-
-  // v7.12.27 倾角改「水平仪气泡」：横向气泡管；v7.12.29 量程收紧为 ±45° 满格（B 方案）：
-  // 1°=2.4px（±10..±40 刻度、最大偏移 ±108px），日常 10~30° 位移更明显；超 ±45° 气泡贴边
-  // （大字与 MAX 仍按真实角度，颜色 <25° 黄、>=25° 橙、>=40° 红）。
-  const int tubeY=366,tubeH=28,tubeCy=tubeY+tubeH/2;
-  gfx->fillRoundRect(CX-122,tubeY,244,tubeH,14,0x1082);
-  gfx->drawRoundRect(CX-122,tubeY,244,tubeH,14,0x5AEB);
-  gfx->drawFastVLine(CX,tubeY+3,tubeH-6,C_GREY);
-  for(int d=10;d<=40;d+=10) {
-    int ox=d*24/10;   // 2.4px/° → 24/48/72/96
-    gfx->drawFastVLine(CX-ox,tubeY+8,10,0x528A);
-    gfx->drawFastVLine(CX+ox,tubeY+8,10,0x528A);
-  }
-  if(gOutput.valid) {
-    float ad=constrain(gOutput.lean,-45.0f,45.0f);
-    int bx=lroundf(CX+ad*2.4f);
     uint16_t lc=leanColor(gOutput.lean);
-    aaDisc(bx,tubeCy,12,0x4208);aaDisc(bx,tubeCy,10,lc);aaDisc(bx,tubeCy,4,C_WHITE);
     snprintf(label,sizeof(label),"%c %2d",gOutput.lean<0?'L':'R',(int)lroundf(fabsf(gOutput.lean)));
-    printCentered(label,182,398,4,lc);
-    int tx=182+(int)strlen(label)*6*4/2+8,ty=398+9;
-    aaDisc(tx,ty,4,lc);aaDisc(tx,ty,2,C_BLACK);
+    printCentered(label,174,213,4,lc);
     snprintf(label,sizeof(label),"MAX %c %2d",gOutput.leanMax<0?'L':'R',(int)lroundf(fabsf(gOutput.leanMax)));
-    printCentered(label,300,406,2,C_GREY);
+    printCentered(label,294,229,2,C_GREY);
   } else {
     const char *msg=gState==0?"CALIBRATE IN APP":gState==3?"KEEP STILL - CALIBRATING":
       gState==1?"WAITING FOR STATIONARY":gState==4?"CALIBRATION REJECTED":"G DATA UNAVAILABLE";
-    printCentered(msg,CX,404,2,C_GREY);
+    printCentered(msg,CX,222,2,C_GREY);
   }
-  // v7.12.10-pages.175c.9：G 页每次整屏重绘（含 100ms 刷新）都补画右侧纵向分页点，
-  // 下点高亮表示“下方还有一页（G 仪表在首页下方）”；不画底部横向点。
+
+  // 底部水平气泡：270×28，±45° 满格（1°=2.6px；珠最大偏移 117px，管内留 4px 余量）
+  const int tubeY=262,tubeH=28,tubeCy=tubeY+tubeH/2;
+  gfx->fillRoundRect(CX-135,tubeY,270,tubeH,14,0x1082);
+  gfx->drawRoundRect(CX-135,tubeY,270,tubeH,14,0x5AEB);
+  gfx->drawFastVLine(CX,tubeY+5,tubeH-10,C_GREY);
+  for(int d=10;d<=40;d+=10) {
+    const int ox=lroundf(d*2.6f);
+    gfx->drawFastVLine(CX-ox,tubeY+8,12,0x528A);
+    gfx->drawFastVLine(CX+ox,tubeY+8,12,0x528A);
+  }
+  if(gOutput.valid) {
+    float ad=constrain(gOutput.lean,-45.0f,45.0f);
+    int bx=lroundf(CX+ad*2.6f);
+    uint16_t lc=leanColor(gOutput.lean);
+    aaDisc(bx,tubeCy,12,0x4208);aaDisc(bx,tubeCy,10,lc);aaDisc(bx,tubeCy,4,C_WHITE);
+  }
+  // 右侧纵向分页点（下点高亮，G 在首页下方）；分页点 r≈205 在环带（r=196）之外，不冲突
   FixedPageLayout::drawPageDots(page,wxDetail,inNav);
   needFlush=true;
 }
@@ -428,22 +404,18 @@ void dragAbort() {
   else if (page == 2) musicDirty = true; else if (page == 1) wxDirty = true; else if (inNav) navDirty = true;
 }
 
-// 将触摸点换算到画布坐标，按钮使用较大的点按范围。
-// v7.12.25：上半屏（y<200）长按 ≥600ms = 手动归零（当前姿态记为 0°）；下半屏底部左半换量程、右半清峰值。
-// v7.12.28：长按归零同时全清 G 显示（黄点归中心、轨迹/峰值为 0），不再只清倾角零点。
+// 将触摸点换算到画布坐标。
+// v7.12.35：G 页去掉 CLEAR/SCALE 胶囊——只保留"上半屏（y<200）长按 ≥600ms = 手动归零"（tare + 全清）；
+// 其余轻点/下半屏点击均无动作。
 void gInstrumentTap(int x,int y,unsigned long holdMs=0) {
   float dx=x-CX,dy=y-CX;touchVectorToCanvas(dx,dy);x=lroundf(CX+dx);y=lroundf(CX+dy);
   if(y<200) {
     if(holdMs<600)return;
     if(gEstimator.tare()){
-      gOutput.clear();gOutput.lateral=0;gOutput.longitudinal=0;   // 黄点回中心、轨迹与峰值清零
+      gOutput.clear();gOutput.lateral=0;gOutput.longitudinal=0;   // 倾角零点、MAX 峰值全清
       drawGInstrument();
     }
-    return;
   }
-  if(y<328||y>376)return;   // v7.12.26：胶囊移到了 y 338..362，点击区随之调整
-  if(x<CX)gScaleIndex=(gScaleIndex+1)%3;else gOutput.clear();
-  drawGInstrument();
 }
 
 // v7.12.15 三列分区：左=上一首、中=播放/暂停、右=下一首。

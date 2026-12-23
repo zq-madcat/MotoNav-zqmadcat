@@ -150,6 +150,11 @@ void handleText(const String &m) {
   if (m == "C") { stopArriveFx(); progReset(); resetNavState(); drawWaiting(WAIT_READY); return; }
 
   if (m.startsWith("#v,")) { speedKmh = m.substring(3).toInt(); speedAt = millis(); navDirty = true; return; }
+  if (m.startsWith("#A,")) { altitudeM = m.substring(3).toInt(); altAt = millis(); return; }   // v7.12.35 G 页海拔（米）
+  if (m.startsWith("#H,")) {                                                                     // v7.12.35 G 页指南针方位角
+    int hd = m.substring(3).toInt();
+    headingDeg = ((hd % 360) + 360) % 360; headingAt = millis(); return;
+  }
   if (m.startsWith("#k")) {
     int c1 = m.indexOf(','), c2 = m.indexOf(',', c1 + 1);
     if (c1 > 0 && c2 > c1) {

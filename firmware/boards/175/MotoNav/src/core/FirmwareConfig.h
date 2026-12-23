@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.34-pages.175c.33"   // v7.12.34：Unknown（未连手机）也允许静止校正——手持晃动后放稳 3 秒黄点自动回中
+#define FW_VERSION "v7.12.35-pages.175c.34"   // v7.12.35：G 页改版为「海拔 + 水平气泡 + 指南针环」（ALTITUDE，无 G 点/SCALE/CLEAR）
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;

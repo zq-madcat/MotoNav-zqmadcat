@@ -31,6 +31,7 @@ constexpr int MALLOC_CAP_SPIRAM=1;
 constexpr uint16_t C_BLACK=0,C_CYAN=0x07ff,C_WHITE=0xffff,C_GREY=0x8410,C_ORANGE=0xfd20,C_RED=0xf800,C_YELLOW=0xffe0;
 template<class T> T constrain(T n,T lo,T hi){return min(hi,max(lo,n));}
 uint32_t fakeNow=100;
+int altitudeM=-1;uint32_t altAt=0;int headingDeg=-1;uint32_t headingAt=0;   // v7.12.35 G 页海拔/指南针（App 推送）
 unsigned long millis(){fakeNow+=5;return fakeNow;}
 void* heap_caps_malloc(size_t n,int){return std::malloc(n);}
 void xSemaphoreGive(int){}
@@ -107,16 +108,27 @@ void swipe(int dx,int dy,bool finish=true){
 }
 bool has(const std::string& value){for(const auto& s:text)if(s.value==value)return true;return false;}
 int main(){
-  reset(3);gOutput.update(0,true,0.25f,0.5f);gState=2;drawGInstrument();
-  assert(has("ACCEL")&&has("0.50g")&&has("R 0.25"));
-  unsigned before=gScaleIndex;gInstrumentTap(316,116);assert(gScaleIndex==(before+1)%3);
-  gInstrumentTap(146,116);assert(gOutput.count==0&&gOutput.accel==0);
-  // v7.12.23 压弯倾角：大字当前角 + 小字 MAX 峰值（L=左压 R=右压），点 CLEAR 连峰值一起清。
+  // v7.12.35 G 页改版：海拔大字 + 倾角行 + 底部气泡 + 指南针环；无 G 点/SCALE/CLEAR。
+  reset(3);gOutput.update(0,true,0.25f,0.5f);gState=2;altitudeM=-1;altAt=0;headingDeg=-1;headingAt=0;
+  drawGInstrument();
+  assert(has("ALTITUDE")&&has("HOLD TOP: ZERO")&&has("--"));
+  assert(!has("G METER")&&!has("CLEAR")&&!has("SCALE"));
+  // 海拔到数（15 s 内且 >0）显示整数；超时或 <=0 显示 --
+  altitudeM=320;altAt=fakeNow;headingDeg=330;headingAt=fakeNow;text.clear();drawGInstrument();
+  assert(has("320"));
+  { // 朝向 330° → 北(0°) 在屏幕右上象限
+    const Text* n=nullptr;for(const auto&t:text)if(!n&&t.value=="N")n=&t;
+    assert(n&&n->x>CX&&n->y<CX);
+  }
+  altAt=fakeNow-16000;text.clear();drawGInstrument();assert(has("--")&&!has("320"));
+  altitudeM=0;altAt=fakeNow;text.clear();drawGInstrument();assert(has("--"));
+  altitudeM=-1;altAt=0;headingAt=0;
+  // 倾角：大字当前角 + 小字 MAX 峰值（L=左压 R=右压）；无 CLEAR，点按不再清峰值。
   reset(3);gOutput.update(1000,true,0.25f,0.5f,-33.0f);text.clear();drawGInstrument();
   assert(has("MAX L 33")&&has("L 33"));
   gOutput.update(1050,true,0.25f,0.5f,12.0f);text.clear();drawGInstrument();
   assert(has("MAX L 33")&&has("R 12"));
-  gInstrumentTap(146,116);assert(gOutput.leanMax==0&&gOutput.lean==0);
+  gInstrumentTap(146,116);assert(gOutput.leanMax!=0);
   // v7.12.25 手动归零：上半屏长按 >=600ms 才生效（轻点不算），把当前姿态记为 0°；
   // v7.12.28 长按同时全清显示：黄点回中心（lateral/longitudinal=0）、轨迹与峰值归零。
   gEstimator.mount.valid=true;gEstimator.initialized=true;gEstimator.up={0,0.5f,0.8660254f};

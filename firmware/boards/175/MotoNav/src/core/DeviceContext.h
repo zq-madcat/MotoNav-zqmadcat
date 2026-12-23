@@ -121,6 +121,11 @@ bool navDirty = false;        // 导航画面需要重画
 
 int speedKmh = -1;            // 车速，-1 表示还没有
 uint32_t speedAt = 0;
+// v7.12.35 G 页（海拔 + 指南针）：App 连上蓝牙后独立订阅系统定位/方位传感器推送
+int altitudeM = -1;           // 海拔（米），-1/<=0 表示没有；"#A,<米>"
+uint32_t altAt = 0;           // 最近一次收到海拔的时间（15 s 超时显示 --）
+int headingDeg = -1;          // 朝向（度，0=北，顺时针 0..359）；"#H,<度>"
+uint32_t headingAt = 0;       // 最近一次收到朝向的时间（5 s 超时只画环带不画字母）
 int camLimit = 0, camDist = 0;
 bool hasCam = false;          // 前方是否有测速
 int laneN = 0;                // 车道数，0 表示不显示

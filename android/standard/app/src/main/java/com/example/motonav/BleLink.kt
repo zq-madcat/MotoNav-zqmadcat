@@ -93,6 +93,7 @@ object BleLink {
     }
 
     private fun closeCurrent() {
+        Altimeter.stop()                 // v8.3.37 断连即停 G 页海拔/指南针订阅
         val old = gatt
         gatt = null
         old?.let { session.clear(it) }
@@ -593,6 +594,7 @@ object BleLink {
         syncClock(true)
         MapFeeder.onLinkReady()            // v2.0 地图块和路线重发
         BgFeeder.onLinkReady()             // v8.3.29 音乐页背景图：首次连上把 5 个槽位填满
+        appContext?.let { Altimeter.start(it) }   // v8.3.37 G 页海拔/指南针：连上就订阅，不依赖导航会话
     }
 
     /** This command is never cached/replayed: a reconnect must use the current wall clock. */
