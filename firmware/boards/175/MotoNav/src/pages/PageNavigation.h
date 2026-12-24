@@ -7,8 +7,9 @@ extern GInstrument::Estimator gEstimator;
 extern GInstrument::Output gOutput;
 extern int gState;
 static inline uint16_t leanColor(float deg){float a=fabsf(deg);return a>=40?C_RED:a>=25?C_ORANGE:C_YELLOW;}
-// v7.12.36 G 页微调（鸿哥定稿 v8）：指南针环放大到 r=180..204 + N/S 外侧三角指针；海拔大字加大居中（size 11）；
-// 气泡收窄下移（216×20，y=306，1°=2.2px）；只留 MAX 峰值（色阶着色）在气泡下方 y=338；标题/提示下移。
+// v7.12.42 G 页美化（鸿哥定案）：环带缩到 r=172..196 并整体提亮（填充 0x3186 / 内沿 0x5AEB / 外沿 0x8C71、
+// 刻度分级 15°→0xC618 长 8、45°→白 长 16、方位字母 size 3）；N/S 指针放大到 r=196..229、半宽 18（底宽 36、长 33）；
+// 气泡水平仪 232×24（y=304）、只留 0°/±25/±40 刻度、珠 r=11 + 中心→珠色带；G 页不再画分页点。
 // 数据：altitudeM/altAt（#A,<米>，15 s 超时显示 --）、headingDeg/headingAt（#H,<度>，5 s 超时不画字母）。
 #define ALT_TIMEOUT_MS 15000
 #define HEAD_TIMEOUT_MS 5000
@@ -17,31 +18,31 @@ void drawGInstrument() {
   const uint32_t now=millis();
   char label[40];
 
-  // 外围指南针环：环带 r=180..204（宽 24），每 15° 刻度（45° 长刻度）；N/E/S/W 随朝向绕环转
-  // （屏幕上位置 = 方位角 - 当前朝向；N 红、其余浅灰），N/S 外侧带三角指针（顶点 r=214、底边 r=203）。
+  // 外围指南针环：环带 r=172..196（宽 24），每 15° 刻度（45° 长刻度）；N/E/S/W 随朝向绕环转
+  // （屏幕上位置 = 方位角 - 当前朝向；N 红、其余白），N/S 外侧带三角指针（顶点 r=229、底边 r=196、半宽 18）。
   // 无朝向数据只画环带，不画刻度/字母/指针。
-  for(int r=181;r<=203;r++)gfx->drawCircle(CX,CX,r,0x18E3);
-  gfx->drawCircle(CX,CX,180,0x39E7);gfx->drawCircle(CX,CX,204,0x39E7);
+  for(int r=173;r<=195;r++)gfx->drawCircle(CX,CX,r,0x3186);
+  gfx->drawCircle(CX,CX,172,0x5AEB);gfx->drawCircle(CX,CX,196,0x8C71);
   if(headingAt&&uint32_t(now-headingAt)<HEAD_TIMEOUT_MS) {
     for(int a=15;a<360;a+=15) {
       if((a%90)==0)continue;                                       // N/E/S/W 四个位置留给字母
       const float rad=a*0.01745329252f;const float s=sinf(rad),c=cosf(rad);
-      const int r1=(a%45)==0?192:186;
-      gfx->drawLine(lroundf(CX+s*180),lroundf(CX-c*180),lroundf(CX+s*r1),lroundf(CX-c*r1),0x52AA);
+      const int r1=(a%45)==0?188:180;
+      gfx->drawLine(lroundf(CX+s*172),lroundf(CX-c*172),lroundf(CX+s*r1),lroundf(CX-c*r1),(a%45)==0?C_WHITE:0xC618);
     }
     static const char dirs[4]={'N','E','S','W'};
     for(int i=0;i<4;i++) {
       const float th=(i*90-headingDeg)*0.01745329252f;
       const float s=sinf(th),c=cosf(th);
-      int x=lroundf(CX+s*192),y=lroundf(CX-c*192);
+      int x=lroundf(CX+s*184),y=lroundf(CX-c*184);
       char t[2]={dirs[i],0};
-      printCentered(t,x,y-8,2,i==0?C_RED:0xC618);
+      printCentered(t,x,y-12,3,i==0?C_RED:C_WHITE);                 // v7.12.42：size 3（24px 正好占满 172..196）
       if(i==0||i==2) {   // N/S 三角指针（u=(s,-c) 为方位单位向量，p=(c,s) 为其垂线）
-        // v7.12.40：放大到顶点 r=222、底边 r=202、半宽 11（原 r=214 / r=203 / 半宽 7 太小）
+        // v7.12.42：顶点 r=229、底边 r=196、半宽 18（底宽 36、长 33）
         gfx->fillTriangle(
-          lroundf(CX+s*222),lroundf(CX-c*222),
-          lroundf(CX+s*202+c*11),lroundf(CX-c*202+s*11),
-          lroundf(CX+s*202-c*11),lroundf(CX-c*202-s*11),
+          lroundf(CX+s*229),lroundf(CX-c*229),
+          lroundf(CX+s*196+c*18),lroundf(CX-c*196+s*18),
+          lroundf(CX+s*196-c*18),lroundf(CX-c*196-s*18),
           i==0?C_RED:C_WHITE);
       }
     }
@@ -57,21 +58,22 @@ void drawGInstrument() {
     printCentered(label,CX,176,11,C_WHITE);
   } else printCentered("--",CX,176,11,C_GREY);
 
-  // 底部水平气泡：216×20，y=306，±45° 满格（1°=2.2px；珠最大偏移 99px + 半径 8 = 107 < 半管 108）
-  const int tubeY=306,tubeH=20,tubeCy=tubeY+tubeH/2;
-  gfx->fillRoundRect(CX-108,tubeY,216,tubeH,10,0x1082);
-  gfx->drawRoundRect(CX-108,tubeY,216,tubeH,10,0x5AEB);
-  gfx->drawFastVLine(CX,tubeY+4,tubeH-8,C_GREY);
-  for(int d=10;d<=40;d+=10) {
-    const int ox=lroundf(d*2.2f);
-    gfx->drawFastVLine(CX-ox,tubeY+5,10,0x528A);
-    gfx->drawFastVLine(CX+ox,tubeY+5,10,0x528A);
+  // 底部水平气泡：232×24，y=304，±45° 满格（1°=2.2px；珠最大偏移 99px + 半径 11 = 110 < 半管 116）
+  // v7.12.42：管身加宽加高、填充 0x2945 / 描边 0x8C71；只留 0°/±25/±40 五条刻度（±25/±40 正是黄→橙、橙→红的变色阈值）
+  const int tubeY=304,tubeH=24,tubeW=232,tubeCy=tubeY+tubeH/2;
+  gfx->fillRoundRect(CX-tubeW/2,tubeY,tubeW,tubeH,tubeH/2,0x2945);
+  gfx->drawRoundRect(CX-tubeW/2,tubeY,tubeW,tubeH,tubeH/2,0x8C71);
+  const bool gValid=gOutput.valid;
+  const int gBx=gValid?lroundf(CX+constrain(gOutput.lean,-45.0f,45.0f)*2.2f):CX;
+  const uint16_t gLc=gValid?leanColor(gOutput.lean):C_WHITE;
+  if(gValid&&gBx!=CX) gfx->fillRect(min(CX,gBx),tubeCy-3,abs(gBx-CX),6,blend565(0x2945,gLc,96));   // 中心 → 珠色带
+  for(int k=0;k<4;k++) {                                            // ±25°、±40° 阈值刻度
+    const int ox=lroundf((k&1?40:25)*2.2f);
+    gfx->drawFastVLine(k<2?CX-ox:CX+ox,tubeY+4,tubeH-8,0xC618);
   }
-  if(gOutput.valid) {
-    float ad=constrain(gOutput.lean,-45.0f,45.0f);
-    int bx=lroundf(CX+ad*2.2f);
-    uint16_t lc=leanColor(gOutput.lean);
-    aaDisc(bx,tubeCy,10,0x4208);aaDisc(bx,tubeCy,8,lc);aaDisc(bx,tubeCy,3,C_WHITE);
+  gfx->drawFastVLine(CX-1,tubeY+4,tubeH-8,C_WHITE);gfx->drawFastVLine(CX,tubeY+4,tubeH-8,C_WHITE);   // 0° 中线 2 px 白
+  if(gValid) {
+    aaDisc(gBx,tubeCy,11,0x5AEB);aaDisc(gBx,tubeCy,9,gLc);aaDisc(gBx,tubeCy,3.5f,C_WHITE);
   }
 
   // 气泡下方：只显示 MAX 峰值（size 3，按峰值色阶着色 <25 黄 / >=25 橙 / >=40 红）；无效显示状态文案
@@ -83,8 +85,7 @@ void drawGInstrument() {
       gState==1?"WAITING FOR STATIONARY":gState==4?"CALIBRATION REJECTED":"G DATA UNAVAILABLE";
     printCentered(msg,CX,338,2,C_GREY);
   }
-  // 右侧纵向分页点（下点高亮，G 在首页下方）；G 页点外移到 x=444（环带 r=204 之外）
-  FixedPageLayout::drawPageDots(page,wxDetail,inNav);
+  // v7.12.42：G 页不画分页点（鸿哥定案）
   needFlush=true;
 }
 void gInstrumentPageTick() {
