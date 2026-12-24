@@ -152,6 +152,20 @@ void drawWaiting(int st) {
   }
   printCentered(bleName, CX, 356, 2, C_GREY);                          // v7.0 这块圆屏的蓝牙名
   printCentered(String("fw ") + FW_VERSION + "  " + String(qspiMHz) + "MHz", CX, 386, 1, C_GREY);
+  // v7.12.41 重启取证行（等待页常驻）：RST <复位原因> P<页>N <上一段运行分钟>m <电量>%
+  // 异常复位（非上电/软件复位）显示红色。原因编码：4=panic 5=INT_WDT 6=TASK_WDT 7=WDT 9=brownout 14=pwrglitch
+  {
+    char diag[48];
+    if (rdPrevHave) {
+      int n = snprintf(diag, sizeof(diag), "RST %u P%u%s %lum", rdReason, rdPrevPage,
+                       rdPrevNav ? "N" : "", (unsigned long)(rdPrevUptime / 60));
+      if (rdPrevBatPct <= 100 && n > 0 && n < (int)sizeof(diag) - 6)
+        snprintf(diag + n, sizeof(diag) - n, " %u%%", rdPrevBatPct);
+    } else {
+      snprintf(diag, sizeof(diag), "RST %u", rdReason);
+    }
+    printCentered(diag, CX, 410, 1, rdAbnormal(rdReason) ? C_RED : C_GREY);
+  }
   drawStatus();
   drawPageDots();
   needFlush = true;

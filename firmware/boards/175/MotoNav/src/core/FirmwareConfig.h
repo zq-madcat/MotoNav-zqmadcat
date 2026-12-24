@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.40-pages.175c.39"   // v7.12.40：修 G 页顶部缺口（controlDrawLock 的锁徽标擦除盖住环带）+ N/S 箭头放大
+#define FW_VERSION "v7.12.41-pages.175c.40"   // v7.12.41：重启取证（记录 esp_reset_reason + 上一段运行快照，等待页底部显示 RST 行）
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;

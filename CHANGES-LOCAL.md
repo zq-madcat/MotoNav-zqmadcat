@@ -534,6 +534,21 @@ G 页 100 ms 重绘后立即被这块黑色覆盖（未锁定时不再画回徽�
 **N/S 指针放大**：`fillTriangle` 坐标 r_tip 214→**222**、r_base 203→**202**、半宽 7→**11**（高 11→20、宽 14→22）。
 - 版本号 `v7.12.40-pages.175c.39`。
 
+### v7.12.41 —— 重启取证（导航中偶发重启排查）
+
+鸿哥报告导航过程中圆屏自动重启几次。原固件只在 `setup()` 串口打印一次 `esp_reset_reason()`，不保存不显示，事后无法补读。
+本版只增加诊断，不改任何导航/渲染逻辑：
+- 新增 `src/power/ResetDiag.h`（MotoNav.ino 在 `<Arduino.h>` 后包含，早于 `HomePage.h`）：
+  1. `resetDiagBegin()`（`setup()` 里 Serial 之后调用）读 `esp_reset_reason()`；
+  2. 运行中在主循环每秒把 `uptimeSec / page / inNav / batPct / batMv` 写入 `RTC_NOINIT_ATTR` 内存（不写 flash；软复位/WDT/brownout 通常保留）；
+  3. 每次启动把「本次复位原因 + 上一段运行快照」写 NVS 键 `motonav/rdrec`（每启动一次，断电后仍可查）；
+  4. 串口打印 `RESETDIAG this=… prevUp=… prevPage=… prevNav=… prevBat=… src=rtc|nvs`。
+- `HomePage.h drawWaiting()` 在 fw 行下方 y=410 增加一行常驻诊断：
+  `RST <原因> P<页>N <上一段分钟>m <电量>%`，异常复位（非 1 上电 / 3 软件复位 / 8 深睡）显示红色，正常灰色。
+  原因编码：0 UNKNOWN 1 POWERON 2 EXT 3 SW 4 PANIC 5 INT_WDT 6 TASK_WDT 7 WDT 8 DEEPSLEEP 9 BROWNOUT 10 SDIO 11 USB 12 JTAG 13 EFUSE 14 PWRGLITCH 15 CPU_LOCKUP。
+  `P` 为重启时页面（0 导航/首页 1 天气 2 音乐 3 G 页），`N` 表示当时正在导航；`m` 为重启前连续运行分钟数。
+- 版本号 `v7.12.41-pages.175c.40`。回退：`git revert <本提交>` 或烧回 `firmware-build/...v7.12.40-pages.175c.39..._app_0x10000.bin`。
+
 ---
 
 ## 构建

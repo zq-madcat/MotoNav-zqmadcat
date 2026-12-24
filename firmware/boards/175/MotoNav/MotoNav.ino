@@ -4,6 +4,7 @@
 // 实现头文件只由此入口包含，保持原编译顺序和内联优化。
 #include "src/core/FirmwareConfig.h"
 #include <Arduino.h>
+#include "src/power/ResetDiag.h"   // v7.12.41 重启取证：必须早于 HomePage.h（等待页要显示）
 #include "src/core/DeviceContext.h"
 #include "src/core/FunctionDeclarations.h"
 #include "src/connectivity/Bluetooth.h"
@@ -52,6 +53,7 @@ void setup() {
   Serial.setTxTimeoutMs(0);   // 没打开串口监视器时打印不等待（v1.2 的修复）
   Serial.printf("Reset reason=%d, sleep wake=%d\n", (int)esp_reset_reason(),
                 (int)esp_sleep_get_wakeup_cause());
+  resetDiagBegin();                                    // v7.12.41 重启取证：采本次复位原因 + 上一段运行快照
   Wire.begin(IIC_SDA, IIC_SCL);
   pinMode(0,INPUT_PULLUP);
   deviceControls.bootBegin(digitalRead(0)==LOW,millis());
@@ -406,6 +408,17 @@ void loop() {
       if(idlePowerSupplyAllowsOff(&idlePowerSupply,millis()) &&
          idlePowerOffDue(&idlePowerOffTimer,millis(),navigating,interacting))idlePowerOffShutdown();
     }
+  }
+  // v7.12.41 重启取证：每秒把运行时长/页面/导航状态/电量写入 RTC 内存（不写 flash，掉电复位也能留下现场）
+  {
+    static uint32_t rdAcc = 0, rdAt = 0;
+    const uint32_t rdNow = millis();
+    rdAcc += rdNow - rdAt; rdAt = rdNow;
+    if (rdAcc >= 1000) { rdUptimeSec += rdAcc / 1000; rdAcc %= 1000; }
+    rdPage = (uint8_t)page;
+    rdNav = (uint8_t)(inNav ? 1 : 0);
+    rdBatPct = (uint8_t)(batPct < 0 ? 255 : batPct);
+    rdBatMv = (uint16_t)constrain(batMv, 0, 65535);
   }
   controlSendStatus();
   delay(!deviceControls.asleep && inNav && mapModeActive() ? 1 : 10);
