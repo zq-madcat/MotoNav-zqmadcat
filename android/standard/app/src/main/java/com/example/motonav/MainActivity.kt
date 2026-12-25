@@ -161,8 +161,13 @@ import androidx.appcompat.app.AppCompatActivity
  *          图库页/裁剪页顶部给状态栏留白
  *   v8.3.37 配合固件 v7.12.35 新 G 页：连上蓝牙即独立订阅 GPS 海拔（MSL 优先、5 点均值 + 5 m 取整）
  *          与方位传感器（旋转矢量，缺省退化 accel+mag），推 #A,#H；断连即停
+ *   v8.3.38 海拔步进 5 m → 1 m；丢弃垂直误差 > 60 m 的定位、拒绝时间戳 > 30 s 的缓存点；
+ *          超 20 s 无新定位就停发（让圆屏按 15 s 超时显示 --，不再用旧值续命）；加诊断日志 MotoNavAlt
+ *   v8.3.39 开发者选项新增「海拔诊断」：alt(椭球)/msl/hasMsl/vacc/hacc/窗口均值/发送值/丢弃原因
+ *          + 气压传感器 hPa 及标准大气换算（只读诊断，不参与 #A）
+ *   v8.3.40 开发者选项卡片顶部加「海拔诊断」按钮，点击弹窗显示（原诊断埋在长文本里找不到）
  */
-const val APP_VERSION = "v8.3.37"
+const val APP_VERSION = "v8.3.40"
 
 class MainActivity : AppCompatActivity() {
     // ---------------- 配色（罪恶都市夜景：深紫黑底、霓虹粉、青色） ----------------
@@ -1361,11 +1366,19 @@ class MainActivity : AppCompatActivity() {
         uiPrefs.edit().putBoolean("dev_mode", on).apply()
         devWrap?.visibility = if (on) View.VISIBLE else View.GONE
         if (on) mainPages.showPage(3)
-        toast(if (on) "已打开开发者选项（圆屏设置页底部）" else "已隐藏开发者选项")
+        toast(if (on) "已打开开发者选项：点开「开发者选项」卡片，最上面就是「海拔诊断」按钮" else "已隐藏开发者选项")
     }
 
     /** 开发者选项：地图来源、屏幕速度、测试按钮、各种状态和原始数据 */
     private fun devSection(card: LinearLayout) {
+        // v8.3.40 顶部显眼按钮：弹窗显示海拔诊断（原来埋在 info 长文本里找不到）
+        card.addView(pillButton("海拔诊断（点一下看数据）", STROKE) {
+            android.app.AlertDialog.Builder(this@MainActivity, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+                .setTitle("海拔诊断")
+                .setMessage(Altimeter.diagText())
+                .setPositiveButton("关闭", null)
+                .show()
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(8) })
         // 状态（原来首页上的小地图行、帧率）
         val stat = label("", 12f, SUB).apply { setLineSpacing(0f, 1.15f) }
         card.addView(stat)
@@ -1429,6 +1442,7 @@ class MainActivity : AppCompatActivity() {
                     "分享路线：${AmapShare.info}\n" +
                     "播报压低音乐：${NaviVoice.duckInfo}\n" +
                     "语音广播：${NaviVoice.broadcastInfo}\n" +
+                    Altimeter.diagText() + "\n" +
                     "\n车道原始数据：\n${NaviBridge.laneRaw}\n" +
                     "\n电子眼原始数据：\n${NaviBridge.camRaw}"
             }
