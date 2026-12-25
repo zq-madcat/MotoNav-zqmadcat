@@ -31,7 +31,8 @@ import kotlin.math.roundToInt
  *  - 方位（v8.3.41 起改「融合航向」，**不再依赖磁力计**——鸿哥的小米 15 Ultra 磁力计持续跑偏）：
  *    TYPE_GAME_ROTATION_VECTOR（陀螺+加速度 6 轴，无磁）的 yaw 逐帧差分累积航向；
  *    速度 ≥2.5 m/s 且 bearing 精度合格的 GPS 航向（Location.bearing）每次按 α=0.35 把融合航向拉正。
- *    静止时由陀螺保持；冷启动要等第一次有效 GPS 航向，之前不发 `#H`（圆屏 5 s 超时只画环带）。
+ *    静止时由陀螺保持；冷启动第一次有效 GPS 航向到来之前，先用磁航向顶着显示（v8.3.42，圆屏亮起就有指南针），
+ *    第一次 GPS 航向一到就切回融合并从当前显示角度平滑拉正（不瞬跳）。
  *    GAME_ROTATION_VECTOR 不存在时退回旧的磁方位（TYPE_ROTATION_VECTOR / 加速度+磁场）。
  *    变化 ≥3° 即时发 `#H,<度>`，另每 2 s 心跳重发。
  * 由 [BleLink.resendAll] 启动、[BleLink.closeCurrent] 停止。
@@ -225,8 +226,13 @@ object Altimeter {
                     SensorManager.getRotationMatrixFromVector(rotMat, e.values)
                     SensorManager.getOrientation(rotMat, orient)
                     val magDeg = Math.toDegrees(orient[0].toDouble())
-                    if (fuseMode) magHeading = (((magDeg.roundToInt() % 360) + 360) % 360)   // v8.3.41 只做诊断对比
-                    else onHeading(magDeg)
+                    if (fuseMode) {
+                        magHeading = (((magDeg.roundToInt() % 360) + 360) % 360)
+                        // v8.3.42：融合航向未就绪（还没拿到合格 GPS 航向）时先用磁航向顶着显示，
+                        // 圆屏亮起就有指南针；等第一次 GPS 航向一来就切回融合（见 updateGpsHeading 平滑拉正）。
+                        // 就绪之后这里只记录 magHeading 供诊断对比，不再参与 #H。
+                        if (!fusedInit && !magDeg.isNaN()) onHeading(magDeg)
+                    } else onHeading(magDeg)
                 }
                 Sensor.TYPE_ACCELEROMETER -> { accelVals = e.values.clone(); combineHeading() }
                 Sensor.TYPE_MAGNETIC_FIELD -> { magVals = e.values.clone(); combineHeading() }
@@ -273,8 +279,13 @@ object Altimeter {
         if (!bAcc.isNaN() && bAcc > FUSE_BEARING_ACC) { gpsWhy = "bearing 精度 ±%.0f° 太差".format(bAcc); return }
         val b = wrap360(loc.bearing.toDouble())
         gpsAt = SystemClock.elapsedRealtime()
-        if (!fusedInit) { fusedHeading = b; fusedInit = true }
-        else fusedHeading = wrap360(fusedHeading + wrap180(b - fusedHeading) * FUSE_ALPHA)
+        if (!fusedInit) {
+            fusedInit = true
+            // v8.3.42：之前若在用磁航向顶着显示（headPending≥0），就从当前显示角度出发，靠下面的 α 慢慢拉正，
+            // 避免圆屏指针从磁航向一下跳到 GPS 航向；没显示过（无磁力计）就直接以 GPS 航向为起点。
+            fusedHeading = if (headPending >= 0) headPending.toDouble() else b
+        }
+        fusedHeading = wrap360(fusedHeading + wrap180(b - fusedHeading) * FUSE_ALPHA)
         gpsWhy = ""
         onHeading(fusedHeading)
     }
@@ -311,8 +322,13 @@ object Altimeter {
         sb.append("\n\n航向诊断（v8.3.41 融合：GPS 航向 + 6 轴姿态，不用磁力计）\n")
         sb.append("模式=").append(if (fuseMode) "融合（GAME_ROTATION_VECTOR）" else "磁（回退旧逻辑）").append("\n")
         sb.append("融合状态=").append(
-            if (!fusedInit) "未初始化（等速度 ≥${FUSE_MIN_SPEED} m/s 且 bearing 合格的 GPS 航向）"
+            if (!fusedInit) "未初始化 → 暂用磁航向显示（等速度 ≥${FUSE_MIN_SPEED} m/s 且 bearing 合格的 GPS 航向）"
             else if (gpsAt == 0L) "已初始化" else "已初始化 · 最近 GPS 校正 ${(nowEl - gpsAt) / 1000}s 前"
+        ).append("\n")
+        sb.append("显示来源=").append(
+            if (!fuseMode) "磁（旧逻辑）"
+            else if (!fusedInit) "磁航向（顶着，GPS 未就绪）"
+            else "融合航向（陀螺 + GPS 校正）"
         ).append("\n")
         sb.append("融合航向=").append(if (fusedInit) "%.0f°".format(fusedHeading) else "—")
             .append(" · 待发 #H=").append(if (headPending >= 0) "${headPending}°" else "—").append("\n")

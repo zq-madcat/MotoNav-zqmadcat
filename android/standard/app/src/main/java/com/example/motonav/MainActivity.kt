@@ -168,8 +168,10 @@ import androidx.appcompat.app.AppCompatActivity
  *   v8.3.40 开发者选项卡片顶部加「海拔诊断」按钮，点击弹窗显示（原诊断埋在长文本里找不到）
  *   v8.3.41 方位改「融合航向」：GAME_ROTATION_VECTOR（6 轴无磁）yaw 差分累积 + GPS 航向（速度 ≥2.5 m/s）校正，
  *          不再用磁力计（鸿哥小米 15 Ultra 磁力计持续跑偏）；诊断弹窗加融合/GPS/磁航向对比
+ *   v8.3.42 融合航向未就绪（还没速度达标的 GPS 航向）时先用磁航向顶着显示，圆屏亮起就有指南针；
+ *          第一次 GPS 航向到来后从当前显示角度按 α 平滑拉正到融合航向
  */
-const val APP_VERSION = "v8.3.41"
+const val APP_VERSION = "v8.3.42"
 
 class MainActivity : AppCompatActivity() {
     // ---------------- 配色（罪恶都市夜景：深紫黑底、霓虹粉、青色） ----------------
