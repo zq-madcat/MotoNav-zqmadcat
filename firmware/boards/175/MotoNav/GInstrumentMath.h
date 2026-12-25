@@ -3,6 +3,19 @@
 #include <cstdint>
 namespace GInstrument {
 constexpr float gravity = 9.80665f;
+// v7.12.43（方案 A）互补滤波：up 朝实测重力方向拉回的时间常数（秒）。越大越稳、回中越慢；
+// 稳态误差 ≈ 陀螺残余漂移率 × 该值。
+constexpr float upPullTau = 15.0f;
+// |a| 偏离 1g 到这个量（g）时拉回权重降为 0。加减速与压弯的向心加速度都让 |a| 偏离 1g，靠它挡在外。
+constexpr float upPullBand = 0.02f;
+// v7.12.44（方案 B）静止时慢速跟踪陀螺零偏 runtimeBias：
+// A 只把 up 拉回重力方向，陀螺零偏本身（温漂）没人跟，稳态误差 = 漂移率 × upPullTau 会一直留个尾巴。
+// 纯 IMU 判据：|aFilt| 贴 1 g（无加减速/压弯）且 |w − runtimeBias| < biasRateMax（车没在转），
+// 连续 biasHoldSeconds 秒才认，之后每个窗口把 runtimeBias 朝窗口平均陀螺收敛 biasGain。
+// 时间常数 ≈ biasHoldSeconds / biasGain = 50 s（≈1 min）。只改 runtimeBias，绝不碰 bodyUp / up。
+constexpr float biasRateMax = 2.0f;      // °/s：|w − runtimeBias| 上限，超过视为在转
+constexpr float biasHoldSeconds = 2.5f;  // 连续满足多少秒才认（@56 Hz ≈ 140 帧）
+constexpr float biasGain = 0.05f;        // 每窗口收敛比例
 enum class Motion : uint8_t { Stopped=0, Moving=1, Unknown=2 };
 struct Vec { float x=0,y=0,z=0; };
 inline Vec add(Vec a,Vec b){return {a.x+b.x,a.y+b.y,a.z+b.z};}
@@ -40,11 +53,14 @@ struct Estimator {
   Vec midA{},midW{};bool midSet=false;
   // v7.12.30 C：bodyUp 被静止校正/手动归零/校准更新时递增（上层据此写 NVS）。
   uint32_t bodyGen=0;
+  // v7.12.44（方案 B）静止零偏跟踪窗口：连续满足判据的陀螺累计和与时长。
+  Vec biasSumW{};float biasHoldSec=0;int biasHoldN=0;
+  void resetBiasHold(){biasSumW={};biasHoldSec=0;biasHoldN=0;}
   void resetQuiet(){stable=0;meanA={};meanW={};gyroM2=0;quietSeconds=0;midA={};midW={};midSet=false;}
-  void reset(){initialized=false;available=false;lean=0;quickA={};quickW={};quickT=0;quickN=0;quickMotion=Motion::Unknown;aFiltValid=false;aFilt={};resetQuiet();}
+  void reset(){initialized=false;available=false;lean=0;quickA={};quickW={};quickT=0;quickN=0;quickMotion=Motion::Unknown;aFiltValid=false;aFilt={};resetQuiet();resetBiasHold();}
   // v7.12.25 手动一键归零：把此刻的重力方向当车体竖直（当前姿态记为 0°），压弯/歪停时也能用。
   // v7.12.31：同时把 up 校正到低通加速度方向（= 当前重力实测），G 点（a−up 投影）随之回中心并保持。
-  bool tare(){if(!initialized||!mount.valid)return false;if(aFiltValid)up=unit(aFilt);bodyUp=up;lean=0;++bodyGen;resetQuiet();return true;}
+  bool tare(){if(!initialized||!mount.valid)return false;if(aFiltValid)up=unit(aFilt);bodyUp=up;lean=0;++bodyGen;resetQuiet();resetBiasHold();return true;}
   // v7.12.30 B 抗振静止判据：不再看相邻样本差/方差（发动机振动会把它们打散），改为看均值——
   // 单帧明显离谱（冲击/大角速度）或逐帧偏离均值过大（真在转/在加速）才清窗；满 168 帧（3 秒）要求：
   // 均值模长≈1g、均值陀螺<15dps（工厂零偏可大）、后半窗均值与前半窗一致（方向没在变）。
@@ -93,10 +109,38 @@ struct Estimator {
     }
     Vec omega=mul(add(w,mul(runtimeBias,-1)),0.01745329252f);
     up=unit(add(up,mul(cross(omega,up),-dt)));
+    // v7.12.43（方案 A）互补滤波：纯陀螺积分的 up 会随残余零偏/温漂持续漂移、气泡不回中。
+    // 只在低通加速度模长贴近 1g 时把 up 朝实测重力方向缓慢拉回：
+    //   权重 w = 1 − ((|a|−1)/upPullBand)²，k = dt / upPullTau × w。
+    // 加减速、压弯的向心加速度都会让 |a| 偏离 1g → 权重自动降到 0，不校正。
+    // 只动 up：bodyUp（倾角零点）与 runtimeBias 一律不碰，停车不会重设零点。
+    if(aFiltValid) {
+      const float dev=fabsf(norm(aFilt)-1.0f)/upPullBand;
+      if(dev<1.0f) {
+        const float k=dt/upPullTau*(1.0f-dev*dev);
+        const Vec gdir=unit(aFilt);
+        up=unit(add(up,mul(add(gdir,mul(up,-1.0f)),k)));
+      }
+    }
+    // v7.12.44（方案 B）静止时零偏慢速跟踪（只改 runtimeBias，bodyUp 零点与 up 一律不动）。
+    // 判据逐帧全满足才累计，任一帧不满足窗口清零：
+    //   ① |aFilt| 在 1 g ± upPullBand 内（无加减速/压弯的向心加速度；静止时 |a| 恒等于 1）；
+    //   ② |w − runtimeBias| < biasRateMax（车没在转；怠速振动瞬时值仍可过）。
+    // 注意不要求「up 已与 aFilt 对齐」：A 的稳态误差 = 漂移率 × 15 s 本身就可能是几度，
+    // 若拿它当门槛，恰恰是漂得最多的场景（最需要 B）反而不触发。
+    // 连续 biasHoldSeconds 秒后把 runtimeBias 朝窗口平均陀螺收敛 biasGain（5%），窗口重开。
+    if(mount.valid&&aFiltValid&&fabsf(norm(aFilt)-1.0f)<upPullBand&&norm(add(w,mul(runtimeBias,-1.0f)))<biasRateMax) {
+      biasSumW=add(biasSumW,w);biasHoldSec+=dt;++biasHoldN;
+      if(biasHoldSec>=biasHoldSeconds) {
+        const Vec meanW=mul(biasSumW,1.0f/float(biasHoldN));
+        runtimeBias=add(runtimeBias,mul(add(meanW,mul(runtimeBias,-1.0f)),biasGain));
+        resetBiasHold();
+      }
+    } else resetBiasHold();
     // v7.12.37 删除自动静止校正：原 v7.12.30~34 会在 motion!=Moving、连续 3 秒均值稳定时
     // 把 up/runtimeBias/bodyUp 悄悄改回当前重力（停车等红灯就被重设零点，鸿哥反馈太频繁）。
     // 现在零点只来自三处：NVS 存档（gbod）、首次无零点时的初始姿态、手动长按 tare()。
-    // 代价：陀螺漂移不再自动纠正，偏差大时长按一次即可（鸿哥已确认）。
+    // v7.12.43：up 的漂移改由上面的互补滤波缓慢拉回（只动 up，零点 bodyUp 仍不动）。
     if(!mount.valid)return;
     Vec f=horizontal(mount.forward,up);if(norm(f)<0.15f)return;
     f=unit(f);Vec right=unit(cross(f,up));

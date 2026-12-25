@@ -5,7 +5,7 @@
 - **上游项目**：[Koo0527/New-MotoNav](https://github.com/Koo0527/New-MotoNav)
   （更早的原始仓库 `zyn950929/MotoNav` 已被作者删除，账号公开仓库已清零；本仓库基线取自上述镜像）
 - **基线版本**：`8.3.26`（安卓普通版 `versionCode 130`）
-- **当前版本**：`8.3.37`（安卓普通版 `versionCode 141`）
+- **当前版本**：`8.3.40`（安卓普通版 `versionCode 144`）
 - **许可**：[非商业使用条款](LICENSE.md)（沿用上游，未做任何修改）
 
 按上游许可要求，本文件用于**明确标注修改内容**。
@@ -184,6 +184,47 @@ v8.3.29 选图后是自动按几何中心裁切，原图主体不在正中时没
 | `app/build.gradle.kts` | 修改 | 版本号 141 / 8.3.37 |
 
 权限沿用现有 `ACCESS_FINE_LOCATION` + `NavService` 前台服务（`FOREGROUND_SERVICE_TYPE_LOCATION`），无需新增权限。
+
+---
+
+## 版本 8.3.38（2026-12-24）—— 海拔精度改 1 米 + 抗旧值/抗低质定位
+
+鸿哥反馈：圆屏海拔 10 而手机指南针 45.5（清缓存后 40 vs 46.5）。原实现 5 m 取整 + 5 点均值，
+`start()` 直接吃 `getLastKnownLocation`（可能是很旧的缓存点），且心跳会无条件重发旧值让圆屏 15 s 超时永不触发。
+
+| 文件 | 类型 | 说明 |
+|---|---|---|
+| `Altimeter.kt` | 修改 | ① `ALT_STEP` 5 → 1（1 m 步进）；② 新增 `ALT_MAX_VACC`=60 m：`hasVerticalAccuracy()` 且垂直误差超限的定位不进平均窗口；③ 新增 `ALT_LOC_MAX_AGE_MS`=30 s：时间戳过旧的缓存点直接丢弃；④ 新增 `ALT_STALE_MS`=20 s：超 20 s 无新定位就停发 `#A`，交给圆屏 15 s 超时显示 `--`，不再旧值续命；⑤ 值变化时打 `MotoNavAlt` 诊断日志（raw / avg / msl / vacc / n） |
+| `MainActivity.kt` | 修改 | APP_VERSION 8.3.38；版本注释补 v8.3.38 行 |
+| `app/build.gradle.kts` | 修改 | 版本号 142 / 8.3.38 |
+
+圆屏固件无需改动（`snprintf("%d")` 本就是整数米显示）。
+
+**仍存在的差异（非 bug）**：圆屏取 GPS 的 MSL 海拔（垂直精度 ±10~30 m），手机指南针的海拔多为气压传感器高度（0.1 m 级抖动），两套基准不同；1 m 步进只是让显示不再被 5 m 取整放大误差。
+
+---
+
+## 版本 8.3.39（2026-12-24）—— 「海拔诊断」进开发者选项
+
+同一张办公桌上：小米指南针 49.6 m / 圆屏 5 m / iPhone 21 m，三者互不相等。要判断圆屏该跟谁对齐、以及
+是否 `msl` 与 `altitude` 两字段在该机型上数值打架，需要把链路内部字段摊开（不依赖 adb）。
+
+| 文件 | 类型 | 说明 |
+|---|---|---|
+| `Altimeter.kt` | 修改 | 新增只读诊断字段：`dElev`(loc.altitude 椭球高) / `dMsl`(mslAltitudeMeters) / `dHasMsl` / `dVacc` / `dAcc` / `dAgeS`（定位时间戳距今）/ `dAvg`(窗口均值) / `dWhy`(最近丢弃原因)；新增 `TYPE_PRESSURE` 只读订阅（`dPressureHpa`）与 `pressureToAlt()`（标准大气 1013.25 hPa 换算，仅诊断）；`diagText()` 返回多行；`start()/stop()` 重置；**不参与 `#A` 发送** |
+| `MainActivity.kt` | 修改 | 开发者选项 `info.text` 插入 `Altimeter.diagText()`；APP_VERSION 8.3.39 |
+| `app/build.gradle.kts` | 修改 | 版本号 143 / 8.3.39 |
+
+---
+
+## 版本 8.3.40（2026-12-24）—— 海拔诊断改按钮
+
+鸿哥反馈 8.3.39 的「找不到这几行数据」：开发者选项是折叠卡片，诊断埋在 info 长文本中间，需要展开再滚很久。
+
+| 文件 | 类型 | 说明 |
+|---|---|---|
+| `MainActivity.kt` | 修改 | `devSection` 顶部加「海拔诊断（点一下看数据）」按钮，点击弹 `AlertDialog` 显示 `Altimeter.diagText()`；连点 5 下打开的 toast 改为「点开卡片最上面就是按钮」 |
+| `app/build.gradle.kts` | 修改 | 版本号 144 / 8.3.40 |
 
 ---
 
@@ -560,6 +601,38 @@ G 页 100 ms 重绘后立即被这块黑色覆盖（未锁定时不再画回徽�
 - **分页点**：G 页不再调用 `FixedPageLayout::drawPageDots()`（鸿哥定案；其他页不受影响）。
 - 未改动：`ALTITUDE` / `HOLD CENTER: ZERO` / `MAX` 三行、仪表数据与相位逻辑、长按归零手势。
 - 版本号 `v7.12.42-pages.175c.41`。回退：`git revert <本提交>` 或烧回 `firmware-build/...v7.12.41-pages.175c.40..._app_0x10000.bin`。
+
+### v7.12.43 —— G 页互补滤波：气泡漂移缓慢拉回（方案 A）
+
+鸿哥反馈：水平仪跑一段时间中间气泡就偏了、不自己回中。根因：`up` 每帧只做纯陀螺积分
+（`GInstrumentMath.h` `Estimator::sample()`），v7.12.37 删掉自动静止校正后没有任何重力反馈，
+残余零偏/温漂会一直累积成漂移（0.1°/s → 1 分钟 6°，气泡 2.2 px/°）。
+
+- **新增互补滤波**（只动 `up`，**不动 `bodyUp` 零点、不动 `runtimeBias`**，所以停车/红灯不会重设零点）：
+  每帧取低通加速度 `aFilt`，仅当 `|aFilt|` 落在 1 g 的 ±`upPullBand`（0.02 g）内时，
+  把 `up` 朝 `aFilt` 方向缓慢拉回，`k = dt / upPullTau`（**upPullTau = 15 s**），权重 `1 − ((|a|−1)/band)²`。
+- 加减速、压弯的向心加速度让 `|a|` 偏离 1 g → 权重自动降为 0，不校正（压弯读数不被拉平）。
+- 代价（已知）：`|a|` 贴着 1 g 的持续小力（如 0.005 g）分不清重力还是加速度，会被慢慢折进重力；
+  0.2 g 持续 20 s 残余约 0.0068（0.4°）。匀速直行时无影响（匀速时 `|a|=1 g` 本来就是重力）。
+- 测试：`GInstrumentDriftTest` / `GInstrumentRecoveryTest` 里「漂移不自动恢复」「Moving 小力不折入」的断言按新语义更新；
+  `GInstrumentMathTest` 不变（已验证仍通过）。
+- 版本号 `v7.12.43-pages.175c.42`。回退：`git revert <本提交>` 或烧回 `firmware-build/...v7.12.42-pages.175c.41..._app_0x10000.bin`。
+
+### v7.12.44 —— G 页 A+B：静止时慢速跟踪陀螺零偏（当前版本）
+
+鸿哥 12-25 实路反馈：v7.12.43（方案 A）装车后气泡**仍会跑偏**。分析：A 只把 `up` 朝重力拉回，
+陀螺零偏本身（温漂）没人跟，稳态误差 = 漂移率 × `upPullTau`（15 s）会一直留个尾巴
+（0.3°/s 漂移 → 稳态 4.5° ≈ 气泡偏 10 px），所以上 A+B。
+
+**方案 B（只改 `runtimeBias`，绝不碰 `bodyUp` 零点、也不改 `up`）**——区别于 v7.12.37 被否的「自动静止校正」（那次会连 `bodyUp` 一起改，停车等红灯就重设零点）：
+- **判据（逐帧全满足才累计，任一帧不满足窗口清零）**：① `|aFilt|` 在 1 g ± `upPullBand`（0.02 g）内；
+  ② `|w − runtimeBias| < biasRateMax`（**2.0 °/s**，车没在转；怠速振动瞬时值仍可过）。
+  不要求「up 已与 aFilt 对齐」——A 的稳态误差本身可能就是几度，拿它当门槛会让最需要 B 的场景反而不触发。
+- **窗口**：连续满足 `biasHoldSeconds`（**2.5 s**）后，`runtimeBias += (meanW − runtimeBias) × biasGain`（**0.05**），窗口重开；
+  时间常数 ≈ 2.5 / 0.05 = **50 s（≈1 min）**。`reset()` / `tare()` 清窗口。
+- **常量**在 `GInstrumentMath.h`：`biasRateMax=2.0f`、`biasHoldSeconds=2.5f`、`biasGain=0.05f`；`Estimator` 增 `biasSumW/biasHoldSec/biasHoldN` 与 `resetBiasHold()`。
+- **测试**：`GInstrumentDriftTest` 末尾补 3 组用例（零偏 0.2→0.5 dps 静止 120 s 后 runtimeBias 收敛至 0.5±0.06 且 `bodyUp` 不变、气泡回中；在转 5 dps / 加速度 0.3 g 时 bias 保持）；`GInstrumentMathTest` 与其余断言无回归（Python 逐行仿真复算确认：case 数值与 12-24 记录一致）。
+- 版本号 `v7.12.44-pages.175c.43`。回退：烧回 `firmware-build/...v7.12.43-pages.175c.42..._app_0x10000.bin`。
 
 ---
 

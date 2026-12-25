@@ -39,8 +39,10 @@ void movingTilt() {
     e.sample({sinf(a),0,cosf(a)},{0,-40,0},1.0f/56,Motion::Unknown);
   }
   // Real force after a tilt must survive while the vehicle is moving or speed is unknown.
-  for(int i=0;i<56*20;i++)e.sample({0.5299587f,0,0.8712886f},{},1.0f/56,Motion::Unknown);
-  assert(e.available&&fabsf(e.longitudinal-0.2f)<0.005f);
+  // v7.12.43：互补滤波 upPullBand=0.02 g 内（如 0.2 g，|a|=1.0198）的持续力会被缓慢折入重力，
+  // 这里用 band 外的 0.25 g（|a|=1.0308）验证不被折入。
+  for(int i=0;i<56*20;i++)e.sample({0.5769f,0,0.8545f},{},1.0f/56,Motion::Unknown);
+  assert(e.available&&fabsf(e.longitudinal-0.25f)<0.005f);
 }
 
 int main(int argc,char **argv) {
