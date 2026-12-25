@@ -170,8 +170,10 @@ import androidx.appcompat.app.AppCompatActivity
  *          不再用磁力计（鸿哥小米 15 Ultra 磁力计持续跑偏）；诊断弹窗加融合/GPS/磁航向对比
  *   v8.3.42 融合航向未就绪（还没速度达标的 GPS 航向）时先用磁航向顶着显示，圆屏亮起就有指南针；
  *          第一次 GPS 航向到来后从当前显示角度按 α 平滑拉正到融合航向
+ *   v8.3.43 指南针顺滑：GAME 传感器 50 Hz；#H 发送门限 3°/200ms → 1°/80ms（对齐圆屏 10 fps 重绘）；
+ *          磁航向兜底阶段不再直接驱动显示，改由陀螺增量驱动 + 磁航向慢拉（MAG_PULL_ALPHA=0.12）
  */
-const val APP_VERSION = "v8.3.42"
+const val APP_VERSION = "v8.3.43"
 
 class MainActivity : AppCompatActivity() {
     // ---------------- 配色（罪恶都市夜景：深紫黑底、霓虹粉、青色） ----------------

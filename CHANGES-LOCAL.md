@@ -5,7 +5,7 @@
 - **上游项目**：[Koo0527/New-MotoNav](https://github.com/Koo0527/New-MotoNav)
   （更早的原始仓库 `zyn950929/MotoNav` 已被作者删除，账号公开仓库已清零；本仓库基线取自上述镜像）
 - **基线版本**：`8.3.26`（安卓普通版 `versionCode 130`）
-- **当前版本**：`8.3.42`（安卓普通版 `versionCode 146`）
+- **当前版本**：`8.3.43`（安卓普通版 `versionCode 147`）
 - **许可**：[非商业使用条款](LICENSE.md)（沿用上游，未做任何修改）
 
 按上游许可要求，本文件用于**明确标注修改内容**。
@@ -225,6 +225,25 @@ v8.3.29 选图后是自动按几何中心裁切，原图主体不在正中时没
 |---|---|---|
 | `MainActivity.kt` | 修改 | `devSection` 顶部加「海拔诊断（点一下看数据）」按钮，点击弹 `AlertDialog` 显示 `Altimeter.diagText()`；连点 5 下打开的 toast 改为「点开卡片最上面就是按钮」 |
 | `app/build.gradle.kts` | 修改 | 版本号 144 / 8.3.40 |
+
+---
+
+## 版本 8.3.43（2026-12-25）—— 指南针顺滑：陀螺驱动显示 + `#H` 发送门限收紧
+
+鸿哥反馈 8.3.42：GPS 航向未就绪（磁航向顶着）时圆屏指南针**卡卡的、不流畅**。
+排查：① 固件 G 页 100 ms 整屏重绘（10 fps，`PageNavigation.h gInstrumentPageTick`）；
+② App `#H` 门限 `HEAD_STEP=3°` + `HEAD_MIN_GAP_MS=200ms` → 最多 5 次/秒、慢转要攒够 3° 才跳一步；
+③ 磁航向阶段是磁力计直接驱动 `onHeading()`（磁力计采样慢+抖，没走陀螺）。
+
+- `Altimeter.kt`：
+  - `HEAD_STEP` 3→**1°**、`HEAD_MIN_GAP_MS` 200→**80 ms**（对齐圆屏 10 fps 重绘，最多 ~12 次/秒；BLE 小包无压力）。
+  - `GAME_ROTATION_VECTOR` 注册速率 `SENSOR_DELAY_UI`→**`SENSOR_DELAY_GAME`**（~50 Hz）。
+  - 新增 `headingValid`（有可显示起点）；`onGameYaw` 改为 `headingValid` 即每帧陀螺增量驱动 `fusedHeading` + `onHeading`（磁航向兜底阶段也顺滑）。
+  - `TYPE_ROTATION_VECTOR`（fuseMode 且 `!fusedInit`）不再直接 `onHeading(magDeg)`，只做**慢拉**：`fusedHeading += wrap180(m−fusedHeading) × MAG_PULL_ALPHA(0.12)`；首次把磁航向设为起点。
+  - `updateGpsHeading` 首次 GPS：`headingValid` 已有则沿用当前显示角，再照常 α=0.35 平滑拉正。
+  - 诊断「显示来源」文案改「磁航向兜底（陀螺平滑驱动，GPS 未就绪）」。
+- 未动固件（固件 G 页 10 fps 是上限；若仍不够顺下一步才考虑固件端插值/提帧）。
+- 版本 147 / 8.3.43。产物 `MotoNav-8.3.43-指南针顺滑.apk`。
 
 ---
 

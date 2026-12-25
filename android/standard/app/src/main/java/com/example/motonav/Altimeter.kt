@@ -28,7 +28,8 @@ import kotlin.math.roundToInt
  *  - 海拔：LocationManager(GPS) 的 MSL 海拔（API 31+ 有则优先）或椭球高，5 点滑动平均 + 1 m 取整
  *    （v8.3.38 起由 5 m 改 1 m；同时丢弃垂直精度差于 60 m 的定位、超 20 s 无新定位就停发），
  *    变化才发 `#A,<米>`，另每 4 s 心跳重发一次（圆屏 15 s 超时显示 `--`）。
- *  - 方位（v8.3.41 起改「融合航向」，**不再依赖磁力计**——鸿哥的小米 15 Ultra 磁力计持续跑偏）：
+ *  - 方位（v8.3.41 起改「融合航向」，**不再依赖磁力计**——鸿哥的小米 15 Ultra 磁力计持续跑偏；
+ *    v8.3.43 起显示由陀螺增量 50 Hz 驱动、`#H` 1°/80 ms 发送，磁航向兜底阶段也走陀螺平滑）：
  *    TYPE_GAME_ROTATION_VECTOR（陀螺+加速度 6 轴，无磁）的 yaw 逐帧差分累积航向；
  *    速度 ≥2.5 m/s 且 bearing 精度合格的 GPS 航向（Location.bearing）每次按 α=0.35 把融合航向拉正。
  *    静止时由陀螺保持；冷启动第一次有效 GPS 航向到来之前，先用磁航向顶着显示（v8.3.42，圆屏亮起就有指南针），
@@ -46,12 +47,13 @@ object Altimeter {
     private const val ALT_LOC_MAX_AGE_MS = 30000L  // 只接受时间戳在此范围内的 Location（防止缓存旧点污染窗口）
     private const val ALT_HEARTBEAT_MS = 4000L     // 圆屏 15 s 超时；心跳间隔
     private const val HEAD_HEARTBEAT_MS = 2000L    // 圆屏 5 s 超时；心跳间隔
-    private const val HEAD_STEP = 3                // 方位变化 ≥3° 才发
-    private const val HEAD_MIN_GAP_MS = 200L       // 方位两次发送的最小间隔
+    private const val HEAD_STEP = 1                // 方位变化 ≥1° 才发（v8.3.43 由 3 改 1，更顺滑）
+    private const val HEAD_MIN_GAP_MS = 80L        // 方位两次发送的最小间隔（v8.3.43 由 200 改 80，对齐圆屏 10 fps 重绘）
     // ---- v8.3.41 融合航向（GPS 航向 + 6 轴陀螺姿态，无磁力计）----
     private const val FUSE_MIN_SPEED = 2.5f        // m/s ≈ 9 km/h：低于此速度不用 GPS 航向校正（静止靠陀螺保持）
     private const val FUSE_BEARING_ACC = 45f       // °：bearingAccuracy 差于此值不采用
     private const val FUSE_ALPHA = 0.35f           // 每次定位把融合航向朝 GPS 航向收敛的比例（1 s/次 → τ≈3 s）
+    private const val MAG_PULL_ALPHA = 0.12f       // v8.3.43：磁航向兜底阶段每次磁样本把融合航向朝磁航向收敛的比例（慢拉滤抖）
 
     @Volatile private var running = false
     private var lm: LocationManager? = null
@@ -81,7 +83,8 @@ object Altimeter {
     @Volatile private var fuseMode = false          // true=融合航向（GAME_ROTATION_VECTOR 存在），false=旧磁航向
     private var gameInit = false                    // GAME_ROTATION_VECTOR 已拿到首帧 yaw
     private var gamePrevYaw = 0.0                   // 上一帧 yaw（度）
-    @Volatile private var fusedInit = false         // 融合航向已有绝对起点（首次有效 GPS 航向）
+    @Volatile private var fusedInit = false         // 融合航向已有 GPS 绝对基准（首次有效 GPS 航向）
+    @Volatile private var headingValid = false      // 融合航向有可显示起点（磁航向兜底 或 GPS），可驱动 #H
     @Volatile private var fusedHeading = 0.0        // 融合航向（0..360，0=北 顺时针）
     @Volatile private var gpsBearingDeg = Double.NaN // 最近一次 GPS 航向（度）
     @Volatile private var gpsSpeedMs = Float.NaN    // 最近一次 GPS 速度（m/s）
@@ -107,7 +110,7 @@ object Altimeter {
         altSentAt = 0L; headSentAt = 0L; lastLocAt = 0L
         dElev = Double.NaN; dMsl = Double.NaN; dHasMsl = false; dVacc = Float.NaN; dAcc = Float.NaN
         dAgeS = -1; dWhy = ""; dAvg = Double.NaN; dPressureHpa = Float.NaN
-        gameInit = false; gamePrevYaw = 0.0; fusedInit = false; fusedHeading = 0.0
+        gameInit = false; gamePrevYaw = 0.0; fusedInit = false; headingValid = false; fusedHeading = 0.0
         gpsBearingDeg = Double.NaN; gpsSpeedMs = Float.NaN; gpsBAcc = Float.NaN; gpsAt = 0L; gpsWhy = ""
         magHeading = -1
         running = true
@@ -125,7 +128,8 @@ object Altimeter {
         fuseMode = game != null
         when {
             game != null -> {
-                sm.registerListener(sensorListener, game, SensorManager.SENSOR_DELAY_UI)
+                // v8.3.43：GAME 提到 GAME 速率（~50 Hz），陀螺增量更细、显示更跟手；ROTATION_VECTOR 仍 UI 速率
+                sm.registerListener(sensorListener, game, SensorManager.SENSOR_DELAY_GAME)
                 if (rot != null) sm.registerListener(sensorListener, rot, SensorManager.SENSOR_DELAY_UI)
             }
             rot != null -> sm.registerListener(sensorListener, rot, SensorManager.SENSOR_DELAY_UI)
@@ -157,7 +161,7 @@ object Altimeter {
         altWindow.clear(); altPending = -1; headPending = -1; altSent = -1; headSent = -1
         altSentAt = 0L; headSentAt = 0L; lastLocAt = 0L
         accelVals = null; magVals = null
-        gameInit = false; fusedInit = false; gpsAt = 0L; gpsWhy = ""; magHeading = -1
+        gameInit = false; fusedInit = false; headingValid = false; gpsAt = 0L; gpsWhy = ""; magHeading = -1
     }
 
     private val locationListener = object : LocationListener {
@@ -228,10 +232,14 @@ object Altimeter {
                     val magDeg = Math.toDegrees(orient[0].toDouble())
                     if (fuseMode) {
                         magHeading = (((magDeg.roundToInt() % 360) + 360) % 360)
-                        // v8.3.42：融合航向未就绪（还没拿到合格 GPS 航向）时先用磁航向顶着显示，
-                        // 圆屏亮起就有指南针；等第一次 GPS 航向一来就切回融合（见 updateGpsHeading 平滑拉正）。
-                        // 就绪之后这里只记录 magHeading 供诊断对比，不再参与 #H。
-                        if (!fusedInit && !magDeg.isNaN()) onHeading(magDeg)
+                        // v8.3.43：磁航向兜底阶段不再直接驱动显示（磁力计采样慢+抖 → 卡顿），
+                        // 只在每次磁样本把融合航向朝磁航向慢拉 MAG_PULL_ALPHA，显示由 onGameYaw 陀螺增量顺滑驱动。
+                        if (!fusedInit && !magDeg.isNaN()) {
+                            val m = wrap360(magDeg)
+                            if (!headingValid) { fusedHeading = m; headingValid = true }
+                            else fusedHeading = wrap360(fusedHeading + wrap180(m - fusedHeading) * MAG_PULL_ALPHA)
+                            onHeading(fusedHeading)
+                        }
                     } else onHeading(magDeg)
                 }
                 Sensor.TYPE_ACCELEROMETER -> { accelVals = e.values.clone(); combineHeading() }
@@ -254,13 +262,17 @@ object Altimeter {
     private fun wrap180(x: Double): Double { var v = x % 360.0; if (v > 180.0) v -= 360.0; if (v <= -180.0) v += 360.0; return v }
     private fun wrap360(x: Double): Double { var v = x % 360.0; if (v < 0.0) v += 360.0; return v }
 
-    /** v8.3.41 融合航向：GAME_ROTATION_VECTOR（陀螺+加速度，无磁）的 yaw 逐帧差分累积。 */
+    /**
+     * v8.3.41 融合航向：GAME_ROTATION_VECTOR（陀螺+加速度，无磁）的 yaw 逐帧差分累积。
+     * v8.3.43：只要 fusion 已有可显示起点（磁航向兜底或 GPS 基准）就由这里每帧驱动显示，
+     * 磁航向阶段也走陀螺增量（顺滑），磁航向只在 ROTATION_VECTOR 回调里慢拉修正。
+     */
     private fun onGameYaw(deg: Double) {
         if (deg.isNaN()) return
         if (!gameInit) { gameInit = true; gamePrevYaw = deg; return }
         val delta = wrap180(deg - gamePrevYaw)
         gamePrevYaw = deg
-        if (!fusedInit) return                     // 等第一次有效 GPS 航向给绝对起点
+        if (!headingValid) return
         fusedHeading = wrap360(fusedHeading + delta)
         onHeading(fusedHeading)
     }
@@ -281,9 +293,9 @@ object Altimeter {
         gpsAt = SystemClock.elapsedRealtime()
         if (!fusedInit) {
             fusedInit = true
-            // v8.3.42：之前若在用磁航向顶着显示（headPending≥0），就从当前显示角度出发，靠下面的 α 慢慢拉正，
-            // 避免圆屏指针从磁航向一下跳到 GPS 航向；没显示过（无磁力计）就直接以 GPS 航向为起点。
-            fusedHeading = if (headPending >= 0) headPending.toDouble() else b
+            // v8.3.43：若此前已有显示起点（磁航向兜底，headingValid=true），fusedHeading 就是当前显示角，
+            // 靠下面的 α 慢慢拉正（不瞬跳）；没有起点（无磁力计）就直接以 GPS 航向为起点。
+            if (!headingValid) { fusedHeading = b; headingValid = true }
         }
         fusedHeading = wrap360(fusedHeading + wrap180(b - fusedHeading) * FUSE_ALPHA)
         gpsWhy = ""
@@ -327,7 +339,7 @@ object Altimeter {
         ).append("\n")
         sb.append("显示来源=").append(
             if (!fuseMode) "磁（旧逻辑）"
-            else if (!fusedInit) "磁航向（顶着，GPS 未就绪）"
+            else if (!fusedInit) "磁航向兜底（陀螺平滑驱动，GPS 未就绪）"
             else "融合航向（陀螺 + GPS 校正）"
         ).append("\n")
         sb.append("融合航向=").append(if (fusedInit) "%.0f°".format(fusedHeading) else "—")
