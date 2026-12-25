@@ -28,8 +28,12 @@ import kotlin.math.roundToInt
  *  - 海拔：LocationManager(GPS) 的 MSL 海拔（API 31+ 有则优先）或椭球高，5 点滑动平均 + 1 m 取整
  *    （v8.3.38 起由 5 m 改 1 m；同时丢弃垂直精度差于 60 m 的定位、超 20 s 无新定位就停发），
  *    变化才发 `#A,<米>`，另每 4 s 心跳重发一次（圆屏 15 s 超时显示 `--`）。
- *  - 方位：TYPE_ROTATION_VECTOR（缺失时退化为加速度+磁场），azimuth 0..359，
- *    变化 ≥3° 即时发 `#H,<度>`，另每 2 s 心跳重发（圆屏 5 s 超时只画环带不画字母）。
+ *  - 方位（v8.3.41 起改「融合航向」，**不再依赖磁力计**——鸿哥的小米 15 Ultra 磁力计持续跑偏）：
+ *    TYPE_GAME_ROTATION_VECTOR（陀螺+加速度 6 轴，无磁）的 yaw 逐帧差分累积航向；
+ *    速度 ≥2.5 m/s 且 bearing 精度合格的 GPS 航向（Location.bearing）每次按 α=0.35 把融合航向拉正。
+ *    静止时由陀螺保持；冷启动要等第一次有效 GPS 航向，之前不发 `#H`（圆屏 5 s 超时只画环带）。
+ *    GAME_ROTATION_VECTOR 不存在时退回旧的磁方位（TYPE_ROTATION_VECTOR / 加速度+磁场）。
+ *    变化 ≥3° 即时发 `#H,<度>`，另每 2 s 心跳重发。
  * 由 [BleLink.resendAll] 启动、[BleLink.closeCurrent] 停止。
  */
 object Altimeter {
@@ -43,6 +47,10 @@ object Altimeter {
     private const val HEAD_HEARTBEAT_MS = 2000L    // 圆屏 5 s 超时；心跳间隔
     private const val HEAD_STEP = 3                // 方位变化 ≥3° 才发
     private const val HEAD_MIN_GAP_MS = 200L       // 方位两次发送的最小间隔
+    // ---- v8.3.41 融合航向（GPS 航向 + 6 轴陀螺姿态，无磁力计）----
+    private const val FUSE_MIN_SPEED = 2.5f        // m/s ≈ 9 km/h：低于此速度不用 GPS 航向校正（静止靠陀螺保持）
+    private const val FUSE_BEARING_ACC = 45f       // °：bearingAccuracy 差于此值不采用
+    private const val FUSE_ALPHA = 0.35f           // 每次定位把融合航向朝 GPS 航向收敛的比例（1 s/次 → τ≈3 s）
 
     @Volatile private var running = false
     private var lm: LocationManager? = null
@@ -68,6 +76,19 @@ object Altimeter {
     @Volatile private var dAvg = Double.NaN        // 最近一次窗口均值
     @Volatile private var dPressureHpa = Float.NaN // 气压传感器最新值（hPa）；NaN=无传感器
 
+    // ---- v8.3.41 融合航向状态 ----
+    @Volatile private var fuseMode = false          // true=融合航向（GAME_ROTATION_VECTOR 存在），false=旧磁航向
+    private var gameInit = false                    // GAME_ROTATION_VECTOR 已拿到首帧 yaw
+    private var gamePrevYaw = 0.0                   // 上一帧 yaw（度）
+    @Volatile private var fusedInit = false         // 融合航向已有绝对起点（首次有效 GPS 航向）
+    @Volatile private var fusedHeading = 0.0        // 融合航向（0..360，0=北 顺时针）
+    @Volatile private var gpsBearingDeg = Double.NaN // 最近一次 GPS 航向（度）
+    @Volatile private var gpsSpeedMs = Float.NaN    // 最近一次 GPS 速度（m/s）
+    @Volatile private var gpsBAcc = Float.NaN       // 最近一次 bearingAccuracy（度，可能为 NaN）
+    @Volatile private var gpsAt = 0L                // 最近一次被采用的 GPS 航向时刻（elapsedRealtime）
+    @Volatile private var gpsWhy = ""               // 最近一次 GPS 航向未采用的原因
+    @Volatile private var magHeading = -1           // 仅诊断对比：磁航向（0..359），-1=无
+
     /** 连上蓝牙（配对验证通过、发送就绪）后调用；可重复调用。 */
     @SuppressLint("MissingPermission")
     fun start(context: Context) {
@@ -85,6 +106,9 @@ object Altimeter {
         altSentAt = 0L; headSentAt = 0L; lastLocAt = 0L
         dElev = Double.NaN; dMsl = Double.NaN; dHasMsl = false; dVacc = Float.NaN; dAcc = Float.NaN
         dAgeS = -1; dWhy = ""; dAvg = Double.NaN; dPressureHpa = Float.NaN
+        gameInit = false; gamePrevYaw = 0.0; fusedInit = false; fusedHeading = 0.0
+        gpsBearingDeg = Double.NaN; gpsSpeedMs = Float.NaN; gpsBAcc = Float.NaN; gpsAt = 0L; gpsWhy = ""
+        magHeading = -1
         running = true
         try {
             lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { onLocation(it) }
@@ -94,15 +118,23 @@ object Altimeter {
         } catch (e: Exception) {
             Log.i(TAG, "location updates unavailable: ${e.message}")
         }
+        // v8.3.41 融合航向：优先 GAME_ROTATION_VECTOR（陀螺+加速度，无磁）；融合模式下 ROTATION_VECTOR 只作诊断对比
+        val game = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
         val rot = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        if (rot != null) {
-            sm.registerListener(sensorListener, rot, SensorManager.SENSOR_DELAY_UI)
-        } else {
-            sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
-                sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI)
+        fuseMode = game != null
+        when {
+            game != null -> {
+                sm.registerListener(sensorListener, game, SensorManager.SENSOR_DELAY_UI)
+                if (rot != null) sm.registerListener(sensorListener, rot, SensorManager.SENSOR_DELAY_UI)
             }
-            sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let {
-                sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI)
+            rot != null -> sm.registerListener(sensorListener, rot, SensorManager.SENSOR_DELAY_UI)
+            else -> {
+                sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+                    sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI)
+                }
+                sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)?.let {
+                    sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI)
+                }
             }
         }
         // v8.3.39 气压传感器只读诊断（不参与 #A）
@@ -110,7 +142,7 @@ object Altimeter {
             sm.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI)
         }
         handler.postDelayed(heartbeat, 1000L)
-        Log.i(TAG, "started rotVector=${rot != null} pressureSensor=${sm.getDefaultSensor(Sensor.TYPE_PRESSURE) != null}")
+        Log.i(TAG, "started fuse=${game != null} rotVector=${rot != null} pressureSensor=${sm.getDefaultSensor(Sensor.TYPE_PRESSURE) != null}")
     }
 
     /** 断连/停止时调用。 */
@@ -124,6 +156,7 @@ object Altimeter {
         altWindow.clear(); altPending = -1; headPending = -1; altSent = -1; headSent = -1
         altSentAt = 0L; headSentAt = 0L; lastLocAt = 0L
         accelVals = null; magVals = null
+        gameInit = false; fusedInit = false; gpsAt = 0L; gpsWhy = ""; magHeading = -1
     }
 
     private val locationListener = object : LocationListener {
@@ -143,6 +176,7 @@ object Altimeter {
         dVacc = if (Build.VERSION.SDK_INT >= 31 && loc.hasVerticalAccuracy()) loc.verticalAccuracyMeters else Float.NaN
         dAcc = if (loc.hasAccuracy()) loc.accuracy else Float.NaN
         dAgeS = ((System.currentTimeMillis() - loc.time) / 1000L).toInt()
+        updateGpsHeading(loc)   // v8.3.41 融合航向：GPS 航向校正（与海拔是否可用无关）
         // 时间戳过旧的缓存点（getLastKnownLocation 拿到的旧位置）丢弃，避免污染平均窗口（v8.3.38）
         if (System.currentTimeMillis() - loc.time > ALT_LOC_MAX_AGE_MS) { dWhy = "age ${dAgeS}s > 30s"; return }
         val useMsl = dHasMsl
@@ -182,10 +216,17 @@ object Altimeter {
         override fun onSensorChanged(e: SensorEvent) {
             if (!running) return
             when (e.sensor.type) {
+                Sensor.TYPE_GAME_ROTATION_VECTOR -> {
+                    SensorManager.getRotationMatrixFromVector(rotMat, e.values)
+                    SensorManager.getOrientation(rotMat, orient)
+                    onGameYaw(Math.toDegrees(orient[0].toDouble()))
+                }
                 Sensor.TYPE_ROTATION_VECTOR -> {
                     SensorManager.getRotationMatrixFromVector(rotMat, e.values)
                     SensorManager.getOrientation(rotMat, orient)
-                    onHeading(Math.toDegrees(orient[0].toDouble()))
+                    val magDeg = Math.toDegrees(orient[0].toDouble())
+                    if (fuseMode) magHeading = (((magDeg.roundToInt() % 360) + 360) % 360)   // v8.3.41 只做诊断对比
+                    else onHeading(magDeg)
                 }
                 Sensor.TYPE_ACCELEROMETER -> { accelVals = e.values.clone(); combineHeading() }
                 Sensor.TYPE_MAGNETIC_FIELD -> { magVals = e.values.clone(); combineHeading() }
@@ -204,7 +245,41 @@ object Altimeter {
         }
     }
 
-    /** 方位角：0=北，顺时针 0..359（手机顶部指向）。变化 ≥3° 且间隔 ≥200 ms 立即发；其余交给心跳。 */
+    private fun wrap180(x: Double): Double { var v = x % 360.0; if (v > 180.0) v -= 360.0; if (v <= -180.0) v += 360.0; return v }
+    private fun wrap360(x: Double): Double { var v = x % 360.0; if (v < 0.0) v += 360.0; return v }
+
+    /** v8.3.41 融合航向：GAME_ROTATION_VECTOR（陀螺+加速度，无磁）的 yaw 逐帧差分累积。 */
+    private fun onGameYaw(deg: Double) {
+        if (deg.isNaN()) return
+        if (!gameInit) { gameInit = true; gamePrevYaw = deg; return }
+        val delta = wrap180(deg - gamePrevYaw)
+        gamePrevYaw = deg
+        if (!fusedInit) return                     // 等第一次有效 GPS 航向给绝对起点
+        fusedHeading = wrap360(fusedHeading + delta)
+        onHeading(fusedHeading)
+    }
+
+    /** v8.3.41 融合航向：速度够、bearing 精度合格的 GPS 运动方向，按 FUSE_ALPHA 把融合航向慢慢拉正；其余情况只记录原因。 */
+    private fun updateGpsHeading(loc: Location) {
+        if (!fuseMode) return
+        val speed = if (loc.hasSpeed()) loc.speed else Float.NaN
+        gpsSpeedMs = speed
+        if (loc.hasBearing()) gpsBearingDeg = loc.bearing.toDouble()
+        val bAcc = if (Build.VERSION.SDK_INT >= 26 && loc.hasBearingAccuracy()) loc.bearingAccuracyDegrees else Float.NaN
+        gpsBAcc = bAcc
+        if (!loc.hasBearing()) { gpsWhy = "定位无 bearing"; return }
+        if (System.currentTimeMillis() - loc.time > ALT_LOC_MAX_AGE_MS) { gpsWhy = "定位旧（缓存点）"; return }
+        if (speed.isNaN() || speed < FUSE_MIN_SPEED) { gpsWhy = "速度 %.1f m/s < %.1f".format(speed, FUSE_MIN_SPEED); return }
+        if (!bAcc.isNaN() && bAcc > FUSE_BEARING_ACC) { gpsWhy = "bearing 精度 ±%.0f° 太差".format(bAcc); return }
+        val b = wrap360(loc.bearing.toDouble())
+        gpsAt = SystemClock.elapsedRealtime()
+        if (!fusedInit) { fusedHeading = b; fusedInit = true }
+        else fusedHeading = wrap360(fusedHeading + wrap180(b - fusedHeading) * FUSE_ALPHA)
+        gpsWhy = ""
+        onHeading(fusedHeading)
+    }
+
+    /** 方位角：0=北，顺时针 0..359。变化 ≥3° 且间隔 ≥200 ms 立即发；其余交给心跳。 */
     private fun onHeading(degRaw: Double) {
         if (!running || degRaw.isNaN()) return
         val deg = (((degRaw.roundToInt() % 360) + 360) % 360)
@@ -220,10 +295,10 @@ object Altimeter {
 
     /** v8.3.39 开发者选项用：摊开这条链路的全部原始字段，便于和手机指南针对比。 */
     fun diagText(): String {
-        if (!running) return "海拔诊断：未运行（未连蓝牙或未授定位权限）"
+        if (!running) return "海拔 / 航向诊断：未运行（未连蓝牙或未授定位权限）"
         val age = if (lastLocAt == 0L) "—" else "${(SystemClock.elapsedRealtime() - lastLocAt) / 1000}s"
         val sb = StringBuilder()
-        sb.append("海拔诊断（v8.3.39）\n")
+        sb.append("海拔 / 航向诊断（$APP_VERSION）\n")
         sb.append("alt(椭球高)=%.1f · msl=%.1f · hasMsl=%s\n".format(dElev, dMsl, dHasMsl))
         sb.append("vacc=%.1f · hacc=%.1f · 定位age=%ds\n".format(dVacc, dAcc, dAgeS))
         sb.append("窗口均值=%.1f → 发送 #A,%d（上次更新 %s 前）".format(dAvg, altPending, age))
@@ -231,6 +306,21 @@ object Altimeter {
         sb.append("\n")
         sb.append(if (dPressureHpa.isNaN()) "气压传感器：无"
             else "气压=%.1f hPa → 标准大气海拔 %.1f m（仅诊断，未参与 #A）".format(dPressureHpa, pressureToAlt(dPressureHpa)))
+        // ---- v8.3.41 融合航向诊断 ----
+        val nowEl = SystemClock.elapsedRealtime()
+        sb.append("\n\n航向诊断（v8.3.41 融合：GPS 航向 + 6 轴姿态，不用磁力计）\n")
+        sb.append("模式=").append(if (fuseMode) "融合（GAME_ROTATION_VECTOR）" else "磁（回退旧逻辑）").append("\n")
+        sb.append("融合状态=").append(
+            if (!fusedInit) "未初始化（等速度 ≥${FUSE_MIN_SPEED} m/s 且 bearing 合格的 GPS 航向）"
+            else if (gpsAt == 0L) "已初始化" else "已初始化 · 最近 GPS 校正 ${(nowEl - gpsAt) / 1000}s 前"
+        ).append("\n")
+        sb.append("融合航向=").append(if (fusedInit) "%.0f°".format(fusedHeading) else "—")
+            .append(" · 待发 #H=").append(if (headPending >= 0) "${headPending}°" else "—").append("\n")
+        sb.append("磁航向(仅对比)=").append(if (magHeading >= 0) "${magHeading}°" else "—").append("\n")
+        sb.append("GPS：速度=").append(if (gpsSpeedMs.isNaN()) "—" else "%.1f km/h".format(gpsSpeedMs * 3.6))
+            .append(" · bearing=").append(if (gpsBearingDeg.isNaN()) "—" else "%.0f°".format(gpsBearingDeg))
+            .append(" · 精度=").append(if (gpsBAcc.isNaN()) "—" else "±%.0f°".format(gpsBAcc)).append("\n")
+        sb.append("GPS 航向未采用：").append(if (gpsWhy.isEmpty()) "无（正常）" else gpsWhy)
         return sb.toString()
     }
 

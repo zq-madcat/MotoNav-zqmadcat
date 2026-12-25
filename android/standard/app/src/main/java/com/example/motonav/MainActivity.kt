@@ -166,8 +166,10 @@ import androidx.appcompat.app.AppCompatActivity
  *   v8.3.39 开发者选项新增「海拔诊断」：alt(椭球)/msl/hasMsl/vacc/hacc/窗口均值/发送值/丢弃原因
  *          + 气压传感器 hPa 及标准大气换算（只读诊断，不参与 #A）
  *   v8.3.40 开发者选项卡片顶部加「海拔诊断」按钮，点击弹窗显示（原诊断埋在长文本里找不到）
+ *   v8.3.41 方位改「融合航向」：GAME_ROTATION_VECTOR（6 轴无磁）yaw 差分累积 + GPS 航向（速度 ≥2.5 m/s）校正，
+ *          不再用磁力计（鸿哥小米 15 Ultra 磁力计持续跑偏）；诊断弹窗加融合/GPS/磁航向对比
  */
-const val APP_VERSION = "v8.3.40"
+const val APP_VERSION = "v8.3.41"
 
 class MainActivity : AppCompatActivity() {
     // ---------------- 配色（罪恶都市夜景：深紫黑底、霓虹粉、青色） ----------------
@@ -1366,15 +1368,15 @@ class MainActivity : AppCompatActivity() {
         uiPrefs.edit().putBoolean("dev_mode", on).apply()
         devWrap?.visibility = if (on) View.VISIBLE else View.GONE
         if (on) mainPages.showPage(3)
-        toast(if (on) "已打开开发者选项：点开「开发者选项」卡片，最上面就是「海拔诊断」按钮" else "已隐藏开发者选项")
+        toast(if (on) "已打开开发者选项：点开「开发者选项」卡片，最上面就是「海拔 / 航向诊断」按钮" else "已隐藏开发者选项")
     }
 
     /** 开发者选项：地图来源、屏幕速度、测试按钮、各种状态和原始数据 */
     private fun devSection(card: LinearLayout) {
         // v8.3.40 顶部显眼按钮：弹窗显示海拔诊断（原来埋在 info 长文本里找不到）
-        card.addView(pillButton("海拔诊断（点一下看数据）", STROKE) {
+        card.addView(pillButton("海拔 / 航向诊断（点一下看数据）", STROKE) {
             android.app.AlertDialog.Builder(this@MainActivity, android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
-                .setTitle("海拔诊断")
+                .setTitle("海拔 / 航向诊断")
                 .setMessage(Altimeter.diagText())
                 .setPositiveButton("关闭", null)
                 .show()
