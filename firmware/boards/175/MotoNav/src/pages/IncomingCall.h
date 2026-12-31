@@ -81,7 +81,7 @@ void touchPoll() {
     if (callOn || pairOn || touchEat || fxOn) dragAbort();
     else {
       if (page == 2 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36 && heldFor < MUSIC_TAP_HOLD) musicTap(touchX0, touchY0);
-      if (page == 3 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) gInstrumentTap(touchX0,touchY0,heldFor);
+      if ((page == 3 || page == 4) && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) gInstrumentTap(touchX0,touchY0,heldFor);   // v7.12.51：A 页同享双击回中
       if (page == 1 && abs(touchX1 - touchX0) < 36 && abs(touchY1 - touchY0) < 36) weatherTap();
       dragEnd();
     }

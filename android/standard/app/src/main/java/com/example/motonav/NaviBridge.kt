@@ -66,6 +66,13 @@ object NaviBridge {
             crossRaw = crossLog.joinToString("\n")
         }
     }
+    // v8.3.53 路口放大图累计计数（不随 12 条历史滚动丢失）：诊断时一眼区分
+    // mode/cross=回调次数、empty=数据为空、ok=出图成功、fail=出图失败、cancel=过期取消、hide=隐藏次数
+    @Volatile var crossStats = "mode=0 cross=0 hide=0 ok=0 fail=0 empty=0 cancel=0"
+    private var cMode=0; private var cCross=0; private var cHide=0; private var cOk=0; private var cFail=0; private var cEmpty=0; private var cCancel=0
+    private fun bumpCross() {
+        crossStats = "mode=$cMode cross=$cCross hide=$cHide ok=$cOk fail=$cFail empty=$cEmpty cancel=$cCancel"
+    }
 
     // ---- v3.0 给自己的导航界面用（界面每 0.2 秒读一次）----
     @Volatile var uiDir = ""                  // 圆屏方向代码：L/R/SL/SR/U/S/A
@@ -817,11 +824,13 @@ object NaviBridge {
                     // v8.3.44 路口放大图：高德实景图 → 圆屏（CrossPacket type 5）；模型图需要 AMap 宿主，这里只清旧图
                     // v8.3.45 诊断：每次回调写 crossRaw（诊断弹窗显示），确认自建导航(AMapNavi + startNavi)是否真的回调
                     "showCross" -> {
-                        crossToken++                             // v8.3.47 取消在途模型图出图（实景图优先）
+                        cCross++
                         val cross = args?.getOrNull(0) as? AMapNaviCross
                         val bmp = try { cross?.bitmap } catch (_: Throwable) { null }
                         val cap = if (BleLink.crossSupported) "圆屏支持 CAP,CROSS" else "圆屏不支持 CAP,CROSS（固件未升级?）"
                         if (bmp != null && !bmp.isRecycled) {
+                            crossToken++                     // v8.3.47 实景图优先：取消在途模型图出图
+                            // v8.3.53：只有拿到实景位图才取消——以前空位图也 crossToken++，实景空+模型图在途被取消会什么都不显示
                             val info = try { "getW=${cross?.width}×getH=${cross?.height}" } catch (_: Throwable) { "getW=?" }
                             logCross("showCross ${bmp.width}×${bmp.height}（$info）· 路口 ${uiDist}m · $cap")
                             // 高德可能复用内部 Bitmap，先复制一份再切主线程
@@ -831,43 +840,50 @@ object NaviBridge {
                                 finally { copy.recycle() }
                             } else logCross("showCross copy 失败 · $cap")
                         } else {
+                            cEmpty++
                             logCross("showCross 但位图为空 · 路口 ${uiDist}m · $cap")
                         }
+                        bumpCross()
                     }
                     "hideCross" -> {
-                        crossToken++
+                        crossToken++;cHide++;bumpCross()
                         logCross("hideCross · 路口 ${uiDist}m")
                         handler.post { if (arrivalSession.isOpen(epoch)) CrossFeeder.hideCross() }
                     }
                     "showModeCross" -> {
                         // v8.3.47 模型图（城区路口的主角）：用 AmapCaptureHost 的 AMap 离屏出位图 → CrossFeeder → 圆屏
+                        cMode++
                         val mode = args?.getOrNull(0) as? AMapModelCross
                         val buf = try { mode?.getPicBuf1() } catch (_: Throwable) { null }
                         val bytes = buf?.size ?: 0
                         val cap = if (BleLink.crossSupported) "圆屏支持 CAP,CROSS" else "圆屏不支持 CAP,CROSS（固件未升级?）"
                         logCross("showModeCross 模型图 $bytes 字节 · 路口 ${uiDist}m · $cap")
+                        if (buf == null || buf.isEmpty()) cEmpty++
                         val token = ++crossToken
                         if (buf != null && buf.isNotEmpty() && BleLink.crossSupported) {
                             handler.post {
-                                if (token != crossToken || !arrivalSession.isOpen(epoch)) { logCross("模型图出图前已取消"); return@post }
+                                if (token != crossToken || !arrivalSession.isOpen(epoch)) { cCancel++;bumpCross();logCross("模型图出图前已取消"); return@post }
                                 val t0 = SystemClock.elapsedRealtime()
                                 AmapCaptureHost.createModelCross(buf, MODEL_CROSS_W, MODEL_CROSS_H) { bmp, err ->
                                     handler.post {
                                         val ms = SystemClock.elapsedRealtime() - t0
-                                        if (token != crossToken || !arrivalSession.isOpen(epoch)) { logCross("模型图出图 ${ms}ms 已过期丢弃"); return@post }
-                                        if (bmp == null || bmp.isRecycled) { logCross("模型图出图失败 ${ms}ms：${err ?: "空图"}"); return@post }
+                                        if (token != crossToken || !arrivalSession.isOpen(epoch)) { cCancel++;bumpCross();logCross("模型图出图 ${ms}ms 已过期丢弃"); return@post }
+                                        if (bmp == null || bmp.isRecycled) { cFail++;bumpCross();logCross("模型图出图失败 ${ms}ms：${err ?: "空图"}"); return@post }
                                         logCross("模型图出图 ${bmp.width}×${bmp.height} ${ms}ms → 发送")
                                         val copy = try { bmp.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null }
                                         if (copy != null) {
+                                            cOk++
                                             try { CrossFeeder.sendCross(copy) } finally { copy.recycle() }
                                         } else logCross("模型图 copy 失败")
+                                        bumpCross()
                                     }
                                 }
                             }
                         }
+                        bumpCross()
                     }
                     "hideModeCross" -> {
-                        crossToken++
+                        crossToken++;cHide++;bumpCross()
                         logCross("hideModeCross · 路口 ${uiDist}m")
                         handler.post { if (arrivalSession.isOpen(epoch)) CrossFeeder.hideCross() }
                     }

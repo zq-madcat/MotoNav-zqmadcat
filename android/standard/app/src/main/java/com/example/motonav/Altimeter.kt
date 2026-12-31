@@ -68,6 +68,13 @@ object Altimeter {
     private var headSentAt = 0L
     @Volatile private var lastLocAt = 0L           // 最近一次被接受的海拔定位时刻（elapsedRealtime）
 
+    // ---- v8.3.52 #GM 运动状态（对齐 iOS GMotionReporter）：圆屏水平仪自动回中只认原始 GPS 定位的运动证据 ----
+    // 只用原始定位的速度/精度/年龄（不用导航或模拟速度）；0=停车(≤0.3 m/s) 1=运动(≥1 m/s) 2=未知。
+    @Volatile private var locFixElapsedMs = 0L     // 定位自带时间戳（elapsedRealtimeNanos/1e6），防缓存旧点
+    @Volatile private var locSpeedMs = Float.NaN
+    @Volatile private var locSpeedAcc = Float.NaN
+    @Volatile private var locHAcc = Float.NaN
+
     // ---- v8.3.39 诊断（开发者选项显示，不参与 #A 发送）----
     @Volatile private var dElev = Double.NaN       // 最近一次定位的 loc.altitude（椭球高）
     @Volatile private var dMsl = Double.NaN        // 最近一次定位的 loc.mslAltitudeMeters
@@ -108,6 +115,7 @@ object Altimeter {
         this.lm = lm; this.sm = sm
         altWindow.clear(); altPending = -1; headPending = -1; altSent = -1; headSent = -1
         altSentAt = 0L; headSentAt = 0L; lastLocAt = 0L
+        locFixElapsedMs = 0L; locSpeedMs = Float.NaN; locSpeedAcc = Float.NaN; locHAcc = Float.NaN
         dElev = Double.NaN; dMsl = Double.NaN; dHasMsl = false; dVacc = Float.NaN; dAcc = Float.NaN
         dAgeS = -1; dWhy = ""; dAvg = Double.NaN; dPressureHpa = Float.NaN
         gameInit = false; gamePrevYaw = 0.0; fusedInit = false; headingValid = false; fusedHeading = 0.0
@@ -160,6 +168,7 @@ object Altimeter {
         lm = null; sm = null
         altWindow.clear(); altPending = -1; headPending = -1; altSent = -1; headSent = -1
         altSentAt = 0L; headSentAt = 0L; lastLocAt = 0L
+        locFixElapsedMs = 0L; locSpeedMs = Float.NaN; locSpeedAcc = Float.NaN; locHAcc = Float.NaN
         accelVals = null; magVals = null
         gameInit = false; fusedInit = false; headingValid = false; gpsAt = 0L; gpsWhy = ""; magHeading = -1
     }
@@ -174,6 +183,11 @@ object Altimeter {
 
     private fun onLocation(loc: Location) {
         if (!running) return
+        // v8.3.52 运动状态证据：放在海拔过滤之前，原始定位无论海拔是否可用都要记录速度/精度/时间
+        locFixElapsedMs = loc.elapsedRealtimeNanos / 1_000_000L
+        locHAcc = if (loc.hasAccuracy()) loc.accuracy else Float.NaN
+        locSpeedMs = if (loc.hasSpeed()) loc.speed else Float.NaN
+        locSpeedAcc = if (Build.VERSION.SDK_INT >= 26 && loc.hasSpeedAccuracy()) loc.speedAccuracyMetersPerSecond else Float.NaN
         // ---- v8.3.39 先记诊断：无论接受还是丢弃都能在开发者选项里看到 ----
         dElev = if (loc.hasAltitude()) loc.altitude else Double.NaN
         dHasMsl = Build.VERSION.SDK_INT >= 31 && loc.hasMslAltitude()
@@ -349,10 +363,32 @@ object Altimeter {
             .append(" · bearing=").append(if (gpsBearingDeg.isNaN()) "—" else "%.0f°".format(gpsBearingDeg))
             .append(" · 精度=").append(if (gpsBAcc.isNaN()) "—" else "±%.0f°".format(gpsBAcc)).append("\n")
         sb.append("GPS 航向未采用：").append(if (gpsWhy.isEmpty()) "无（正常）" else gpsWhy)
+        // ---- v8.3.52 #GM 运动状态诊断（圆屏水平仪自动回中用）----
+        sb.append("\n\n运动状态 #GM（v8.3.52）：")
+        sb.append(if (!BleLink.gMotionSupported) "圆屏未声明 CAP,GMOT（旧固件?）" else "现在会发 status=${motionStatus()}（0 停车 / 1 运动 / 2 未知）")
         return sb.toString()
     }
 
     private fun pressureToAlt(hpa: Float) = 44330.0 * (1.0 - Math.pow((hpa / 1013.25).toDouble(), 0.190284))
+
+    /**
+     * v8.3.52 #GM 运动状态（对齐 iOS GMotionReporter）：0=停车(速度≤0.3 m/s) 1=运动(速度≥1 m/s) 2=未知。
+     * 定位年龄 0~2 s、水平精度 ≤20 m、有速度；速度精度有值时 ≤1.5 m/s（部分机型不提供，缺失则不卡这一项）。
+     */
+    fun motionStatus(): Int {
+        if (!running || locFixElapsedMs <= 0L) return 2
+        val age = SystemClock.elapsedRealtime() - locFixElapsedMs
+        if (age < 0L || age > 2000L) return 2
+        val hAcc = locHAcc; val sp = locSpeedMs; val sa = locSpeedAcc
+        if (hAcc.isNaN() || hAcc !in 0f..20f || sp.isNaN() || sp < 0f) return 2
+        if (!sa.isNaN() && sa > 1.5f) return 2
+        return if (sp <= 0.3f) 0 else if (sp >= 1.0f) 1 else 2
+    }
+
+    /** 圆屏声明 CAP,GMOT 后立刻补发一次（不等 1 s 心跳）。 */
+    fun refreshMotion() {
+        if (BleLink.verified && BleLink.gMotionSupported) BleLink.sendEvent("#GM," + motionStatus())
+    }
 
     private val heartbeat = object : Runnable {
         override fun run() {
@@ -369,6 +405,8 @@ object Altimeter {
                     headSent = h; headSentAt = now
                     BleLink.sendEvent("#H,$h")
                 }
+                // v8.3.52 每秒上报 #GM 运动状态（圆屏 3 s 超时；圆屏水平仪长窗自动回中只认 #GM,1 的帧）
+                if (BleLink.gMotionSupported) BleLink.sendEvent("#GM," + motionStatus())
             }
             handler.postDelayed(this, 1000L)
         }

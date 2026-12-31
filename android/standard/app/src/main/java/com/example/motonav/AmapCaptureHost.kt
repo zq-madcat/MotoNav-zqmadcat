@@ -338,7 +338,9 @@ class AmapCaptureHost private constructor(private val context: Context,private v
                                 if (finished.get()) return@post
                                 if (status == 1 && bitmap != null && bitmap.width >= w && bitmap.height >= h) {
                                     val crop = try { Bitmap.createBitmap(bitmap, 0, 0, w, h) } catch (_: Throwable) { null }
-                                    if (crop != null) { finish(crop, null); return@post }
+                                    // v8.3.55：如果截出来的只是底图（overlay 没画上）不算成功——8.3.54 就误发过一张底图
+                                    if (crop != null && !looksLikeBaseMap(crop)) { finish(crop, null); return@post }
+                                    crop?.recycle()
                                 }
                                 tryShot(n + 1)
                             }
@@ -392,17 +394,56 @@ class AmapCaptureHost private constructor(private val context: Context,private v
         /** v8.3.47 路口模型图出图入口：复用当前高德地图实例（NavActivity 前台时由 activityResumed 创建）
          *  v8.3.51：优先用导航界面 AMapNaviView 自带的可见地图（导航中持续渲染，官方模型图出图就是在这种可见地图上），
          *  没有（导航界面不在前台）再退回 AmapCaptureHost 的隐藏地图。 */
+        /**
+         * v8.3.47 路口模型图出图入口，只用 NavActivity 的 `AMapNaviView` 可见地图（v8.3.51 起实测唯一能出图的地方）。
+         * v8.3.60 方案A（鸿哥定）：锁屏/后台时高德 CrossOverlay 在离屏载体（隐藏 TextureMapView、虚拟屏 Presentation、
+         * GL MapView 虚拟屏）上都画不出来（8.3.49~59 实测），直接跳过出图，不跑虚屏宿主、不浪费电。
+         * 前台（NavActivity resumed）时 navMap 可用 → 正常出图。
+         */
         fun createModelCross(picBuf: ByteArray, w: Int, h: Int, done: (Bitmap?, String?) -> Unit) {
-            val host = current
-            if (host == null) { done(null, "没有高德地图宿主（底图源/主题不满足或界面已暂停）"); return }
-            if (!host.alive) { done(null, "高德地图宿主已销毁"); return }
-            if (!host.loaded) { done(null, "高德地图未加载完成"); return }
             val navMap = try { (activityRef.get() as? NavActivity)?.naviMap() } catch (_: Throwable) { null }
+            if (navMap == null) {
+                crossDiag = "锁屏/后台：跳过出图（navMap 不可用）activity=${activityRef.get()?.javaClass?.simpleName ?: "无(paused/后台)"}"
+                done(null, "锁屏/后台不出图（方案A）")
+                return
+            }
+            val host = current
+            if (host == null) { crossDiag="navMap 有但 host=null"; done(null, "没有高德地图宿主"); return }
+            if (!host.alive) { crossDiag="host 已销毁"; done(null, "高德地图宿主已销毁"); return }
+            crossDiag = "src=nav(导航界面可见地图) activity=${activityRef.get()?.javaClass?.simpleName}"
             host.handler.post {
                 if (!host.alive) done(null, "高德地图宿主已销毁")
-                else host.createModelCrossBitmap(picBuf, w, h, done, navMap ?: host.map)
+                else host.createModelCrossBitmap(picBuf, w, h, done, navMap)   // navMap 可用时不卡 host.loaded
             }
         }
+        /** v8.3.55 判断一张「显示模式截图」是否只是底图（overlay 没画上）：fallback 的 stAreaColor 是不透明黑，
+         *  画上了会以黑为主（黄箭头线条占比小）；没画上则是浅色地图。采样亮像素(luma>140) 占比 >50% 判为底图。 */
+        private fun looksLikeBaseMap(bmp: Bitmap): Boolean {
+            var bright = 0; var total = 0
+            var y = 0
+            while (y < bmp.height) {
+                var x = 0
+                while (x < bmp.width) {
+                    val c = bmp.getPixel(x, y)
+                    val r = (c shr 16) and 0xff; val g = (c shr 8) and 0xff; val b = c and 0xff
+                    val l = (r * 299 + g * 587 + b * 114) / 1000
+                    if (l > 140) bright++
+                    total++
+                    x += 4
+                }
+                y += 4
+            }
+            return total > 0 && bright * 2 > total
+        }
+        /** v8.3.53 诊断：当前前台 Activity 与导航界面地图是否可用（模拟/真实导航对照时看这一行） */
+        fun frontState(): String = try {
+            val a = activityRef.get()
+            when (a) {
+                null -> "无（App 后台 / NavActivity 已暂停）"
+                is NavActivity -> "NavActivity 前台 navMap=${a.naviMap() != null}"
+                else -> a.javaClass.simpleName
+            }
+        } catch (_: Throwable) { "?" }
         fun refresh() {
             val activity=activityRef.get()
             if(activity==null) {

@@ -190,7 +190,7 @@ import androidx.appcompat.app.AppCompatActivity
  *   v8.3.51 实测 host 地图上 ni 非 0 且 inBundle=true 但仍不出图/不绘制 → 出图改用导航界面 AMapNaviView 的可见地图
  *          （NavActivity.naviMap()，导航中持续渲染；不在前台时退回隐藏地图），crossDiag 带 host/nav 前缀
  */
-const val APP_VERSION = "v8.3.51"
+const val APP_VERSION = "v8.3.60"
 
 class MainActivity : AppCompatActivity() {
     // ---------------- 配色（罪恶都市夜景：深紫黑底、霓虹粉、青色） ----------------
@@ -1468,7 +1468,7 @@ class MainActivity : AppCompatActivity() {
                     Altimeter.diagText() + "\n" +
                     "\n车道原始数据：\n${NaviBridge.laneRaw}\n" +
                     "\n电子眼原始数据：\n${NaviBridge.camRaw}\n" +
-                    "\n路口放大图：\n${NaviBridge.crossRaw}\n${CrossFeeder.lastInfo}\n${AmapCaptureHost.crossDiag}"
+                    "\n路口放大图：\n${NaviBridge.crossStats}\n前台：${AmapCaptureHost.frontState()}\n${NaviBridge.crossRaw}\n${CrossFeeder.lastInfo}\n${AmapCaptureHost.crossDiag}"
             }
         }
     }

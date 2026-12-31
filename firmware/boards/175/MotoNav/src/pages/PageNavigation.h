@@ -13,6 +13,14 @@ static inline uint16_t leanColor(float deg){float a=fabsf(deg);return a>=40?C_RE
 // 数据：altitudeM/altAt（#A,<米>，15 s 超时显示 --）、headingDeg/headingAt（#H,<度>，5 s 超时不画字母）。
 #define ALT_TIMEOUT_MS 15000
 #define HEAD_TIMEOUT_MS 5000
+// v7.12.45 G 页回中交互：长按（震动下按不稳，且行驶中容易把歪零点写进 NVS）改为「双击」。
+// 单击只显示 TAP AGAIN 等第二次；双击调 tareStable()：用 4 s 慢速均值定零点，稳态检查不过显示 NOT LEVEL 不改零点。
+// v7.12.50 放宽：感应区 r≤110 → 200（几乎整屏，不用瞄准）；双击间隔 600→900 ms；
+// 单次按住 300 ms 起算长按的拒绝改为 1200 ms（戴手套/震动点按偏慢，300 ms 上限会把很多双击当长按丢掉）。
+#define G_HOLD_R 200
+#define G_DOUBLE_MS 900
+uint32_t gLastTapAt=0,gZeroHintUntil=0;
+char gZeroHint[16]="";
 void drawGInstrument() {
   gfx->fillScreen(C_BLACK);onWaitScreen=false;frameIsMap=false;
   const uint32_t now=millis();
@@ -48,9 +56,16 @@ void drawGInstrument() {
     }
   }
 
-  // 顶部：标题 + 长按归零提示（v7.12.38：长按屏幕中央 r≤100 圆内 600ms = tare + 全清）
+  // 顶部：标题 + 回中提示（v7.12.45：中央 r≤110 圆内双击 = tareStable + 全清；提示行兼作操作反馈）
   printCentered("ALTITUDE",CX,94,2,C_CYAN);
-  printCentered("HOLD CENTER: ZERO",CX,118,1,C_GREY);
+  {
+    const char *gHint="DOUBLE TAP: ZERO";uint16_t gHintC=C_GREY;
+    if(gZeroHint[0]&&int32_t(gZeroHintUntil-millis())>0) {
+      gHint=gZeroHint;
+      gHintC=!strcmp(gZeroHint,"ZEROED")?C_GREEN:(!strcmp(gZeroHint,"NOT LEVEL")||!strcmp(gZeroHint,"NOT READY"))?C_ORANGE:C_GREY;
+    }
+    printCentered(gHint,CX,112,2,gHintC);
+  }
 
   // 海拔大字（无单位，进入即米）：size 11、y=176（视觉中心 ≈ 屏幕中心略上）；15 s 内更新且 >0 才显示，否则 --
   if(altAt&&uint32_t(now-altAt)<ALT_TIMEOUT_MS&&altitudeM>0) {
@@ -88,10 +103,153 @@ void drawGInstrument() {
   // v7.12.42：G 页不画分页点（鸿哥定案）
   needFlush=true;
 }
+// ================= v7.12.51 A 页（ALTITUDE / 姿态海拔页，独立于 G 页） =================
+// 鸿哥 2026-12-31 定案：满屏姿态仪（天空蓝/地面橙，地平线按滚转旋转、按俯仰轻微平移）+ 中央俯仰梯（±10/20/30 长线、
+// ±5/15/25 短线，步距 2px/°）+ 顶部滚转刻度弧（r=150、±60°）+ 顶部固定三角指针 + 外圈指南针环（照 G 页原设计）
+// + 底部深色底板（ALTITUDE + 海拔大字，#A 原逻辑 15s 超时 --）+ 底板下 MAX 峰值 / 状态文案 + 顶部双击回中提示。
+// 数据：roll=gEstimator.lean、pitch=gEstimator.pitch（抬头正）、heading/altitude 同 G 页（#H/#A）。
+#define A_SKY 0x2CDA        // v7.12.52 调亮：天空蓝（约 #2E9BD6，参考图色）
+#define A_GND 0xE383        // v7.12.52 调亮：地面橙（约 #E2701C，参考图色）
+#define A_INK 0x0000        // 橙地上的深色字
+#define A_PLATE 0x18E3      // 底部海拔底板深灰
+#define A_HINT 0x0841       // 亮天空上的深色提示字（亮蓝底白字看不清，v7.12.52 改深色）
+#define A_PITCH_PX_PER_DEG 8.0f   // 俯仰每 1° 平移像素（加速/刹车轻微移动；实际俯仰 1~4° → 8~32px）
+#define A_PITCH_MAX_PX 30.0f
+#define A_LADDER_PX_PER_DEG 2.0f  // 俯仰梯 1° 间距
+void drawAltimeterPage() {
+  gfx->fillScreen(A_SKY);
+  onWaitScreen=false;frameIsMap=false;
+  const uint32_t now=millis();
+  char label[40];
+  const bool gValid=gOutput.valid;
+  const float roll=gValid?gEstimator.lean:0.0f;
+  const float pdeg=gValid?gEstimator.pitch*57.2957795f:0.0f;
+  const float pitchShift=constrain(pdeg*A_PITCH_PX_PER_DEG,-A_PITCH_MAX_PX,A_PITCH_MAX_PX);
+  const float sa=sinf(roll),ca=cosf(roll);
+  const float cy=(float)CX;
+  // 1) 天空/地面逐行填色（姿态系 va = -(x-CX)*sa + (y-CY-pitchShift)*ca，va<0 为天空）
+  for(int y=0;y<LCD_HEIGHT;y++) {
+    const float v1=(y+0.5f)-cy-pitchShift;
+    if(fabsf(sa)<0.0008f) {
+      gfx->drawFastHLine(0,y,LCD_WIDTH,v1*ca<0?A_SKY:A_GND);
+    } else {
+      const float ub=(v1*ca)/sa;
+      int cut=(int)lroundf(cy+ub);
+      if(cut<0)cut=0;else if(cut>LCD_WIDTH)cut=LCD_WIDTH;
+      if(sa>0) {   // 天空在 u>ub：左地面右天空
+        if(cut>0)gfx->fillRect(0,y,cut,1,A_GND);
+        if(cut<LCD_WIDTH)gfx->fillRect(cut,y,LCD_WIDTH-cut,1,A_SKY);
+      } else {     // 天空在 u<ub：左天空右地面
+        if(cut>0)gfx->fillRect(0,y,cut,1,A_SKY);
+        if(cut<LCD_WIDTH)gfx->fillRect(cut,y,LCD_WIDTH-cut,1,A_GND);
+      }
+    }
+  }
+  // 姿态系 -> 屏幕：x = CX + ua*ca - va*sa ; y = CY + ua*sa + va*ca + pitchShift（地平线/俯仰梯随俯仰平移）
+  auto scr=[&](float ua,float va,int &x,int &y) {
+    x=(int)lroundf(cy+ua*ca-va*sa);y=(int)lroundf(cy+ua*sa+va*ca+pitchShift);
+  };
+  // 不随俯仰平移的变换（顶部滚转弧：固定在屏幕上随滚转转动，与顶部固定指针配套）
+  auto scrF=[&](float ua,float va,int &x,int &y) {
+    x=(int)lroundf(cy+ua*ca-va*sa);y=(int)lroundf(cy+ua*sa+va*ca);
+  };
+  // 2) 地平线（白 2px）
+  { int x1,y1,x2,y2;scr(-270.0f,0.0f,x1,y1);scr(270.0f,0.0f,x2,y2);
+    gfx->drawLine(x1,y1,x2,y2,C_WHITE);gfx->drawLine(x1,y1+1,x2,y2+1,C_WHITE); }
+  // 3) 俯仰梯（长线 ±10/20/30，短线 ±5/15/25）
+  for(int k=-30;k<=30;k+=5) {
+    if(!k)continue;
+    const float L=(k%10==0)?(abs(k)==10?36.0f:abs(k)==20?30.0f:24.0f):14.0f;
+    const float va=k*A_LADDER_PX_PER_DEG;
+    int x1,y1,x2,y2;scr(-L,va,x1,y1);scr(L,va,x2,y2);
+    gfx->drawLine(x1,y1,x2,y2,C_WHITE);
+    if(k%10==0)gfx->drawLine(x1,y1+1,x2,y2+1,C_WHITE);
+  }
+  // 4) 顶部滚转刻度弧（r=150，θ=-60..60° 每 15° 一档；弧线 + 刻度随滚转转动）
+  { int px=0,py=0;
+    for(int deg=-60;deg<=60;deg+=2) {
+      const float th=deg*0.01745329252f;int x,y;scrF(150.0f*sinf(th),-150.0f*cosf(th),x,y);
+      if(deg>-60)gfx->drawLine(px,py,x,y,0xBDF7);
+      px=x;py=y;
+    }
+    for(int deg=-60;deg<=60;deg+=15) {
+      const float th=deg*0.01745329252f,s=sinf(th),c=cosf(th);
+      const float r1=(deg%30==0)?162.0f:156.0f;
+      int xa,ya,xb,yb;scrF(150.0f*s,-150.0f*c,xa,ya);scrF(r1*s,-r1*c,xb,yb);
+      gfx->drawLine(xa,ya,xb,yb,C_WHITE);
+    }
+  }
+  // 5) 顶部固定三角指针（屏幕系，尖朝上指弧顶 r150≈y83）
+  gfx->fillTriangle(CX,92,CX-8,106,CX+8,106,C_WHITE);
+  // 6) 中心固定符号（屏幕系）
+  gfx->drawLine(CX-36,CX,CX-14,CX,C_WHITE);gfx->drawLine(CX-36,CX+1,CX-14,CX+1,C_WHITE);
+  gfx->drawLine(CX+14,CX,CX+36,CX,C_WHITE);gfx->drawLine(CX+14,CX+1,CX+36,CX+1,C_WHITE);
+  gfx->drawCircle(CX,CX,6,C_WHITE);
+  // 7) 外圈指南针环（照 G 页原设计：环带 r=172..196 / 15°,45° 刻度 / N,E,S,W / N,S 指针）
+  for(int r=173;r<=195;r++)gfx->drawCircle(CX,CX,r,0x3186);
+  gfx->drawCircle(CX,CX,172,0x5AEB);gfx->drawCircle(CX,CX,196,0x8C71);
+  if(headingAt&&uint32_t(now-headingAt)<HEAD_TIMEOUT_MS) {
+    for(int a=15;a<360;a+=15) {
+      if((a%90)==0)continue;
+      const float rad=a*0.01745329252f;const float s=sinf(rad),c=cosf(rad);
+      const int r1=(a%45)==0?188:180;
+      gfx->drawLine(lroundf(CX+s*172),lroundf(CX-c*172),lroundf(CX+s*r1),lroundf(CX-c*r1),(a%45)==0?C_WHITE:0xC618);
+    }
+    static const char dirs[4]={'N','E','S','W'};
+    for(int i=0;i<4;i++) {
+      const float th=(i*90-headingDeg)*0.01745329252f;
+      const float s=sinf(th),c=cosf(th);
+      int x=lroundf(CX+s*184),y=lroundf(CX-c*184);
+      char t[2]={dirs[i],0};
+      printCentered(t,x,y-12,3,i==0?C_RED:C_WHITE);
+      if(i==0||i==2) {
+        // v7.12.52：亮天空/亮橙地面上，红 N 指针（和白色 S 指针）对比不够 → 先画外扩 3px 的黑边三角，再画原色内芯
+        gfx->fillTriangle(
+          lroundf(CX+s*232),lroundf(CX-c*232),
+          lroundf(CX+s*193+c*21),lroundf(CX-c*193+s*21),
+          lroundf(CX+s*193-c*21),lroundf(CX-c*193-s*21),
+          C_BLACK);
+        gfx->fillTriangle(
+          lroundf(CX+s*229),lroundf(CX-c*229),
+          lroundf(CX+s*196+c*18),lroundf(CX-c*196+s*18),
+          lroundf(CX+s*196-c*18),lroundf(CX-c*196-s*18),
+          i==0?C_RED:C_WHITE);
+      }
+    }
+  }
+  // 8) 底部海拔底板：ALTITUDE + 海拔大字（#A 原逻辑：15 s 内且 >0 才显示，否则 --）
+  gfx->fillRoundRect(CX-104,296,208,82,16,A_PLATE);
+  gfx->drawRoundRect(CX-104,296,208,82,16,0x8C71);
+  printCentered("ALTITUDE",CX,303,1,C_CYAN);
+  if(altAt&&uint32_t(now-altAt)<ALT_TIMEOUT_MS&&altitudeM>0) {
+    snprintf(label,sizeof(label),"%d",altitudeM);
+    printCentered(label,CX,312,8,C_WHITE);
+  } else printCentered("--",CX,312,8,C_GREY);
+  // 9) 底板下方：MAX 峰值（深色字在橙地上）或状态文案
+  if(gOutput.valid) {
+    snprintf(label,sizeof(label),"MAX %c %2d",gOutput.leanMax<0?'L':'R',(int)lroundf(fabsf(gOutput.leanMax)));
+    printCentered(label,CX,384,2,A_INK);
+  } else {
+    const char *msg=gState==0?"CALIBRATE IN APP":gState==3?"KEEP STILL - CALIBRATING":
+      gState==1?"WAITING FOR STATIONARY":gState==4?"CALIBRATION REJECTED":"G DATA UNAVAILABLE";
+    printCentered(msg,CX,384,2,A_INK);
+  }
+  // 10) 顶部提示行（与 G 页共用 gZeroHint / gZeroHintUntil）
+  {
+    const char *gHint="DOUBLE TAP: ZERO";uint16_t gHintC=A_HINT;
+    if(gZeroHint[0]&&int32_t(gZeroHintUntil-now)>0) {
+      gHint=gZeroHint;
+      gHintC=!strcmp(gZeroHint,"ZEROED")?0x03C0:(!strcmp(gZeroHint,"NOT LEVEL")||!strcmp(gZeroHint,"NOT READY"))?0xC000:A_HINT;
+    }
+    printCentered(gHint,CX,62,2,gHintC);
+  }
+  needFlush=true;
+}
 void gInstrumentPageTick() {
   static uint32_t last=0;
-  if(page!=3||callOn||pairOn||sliding||millis()-last<100)return;
-  last=millis();drawGInstrument();
+  if((page!=3&&page!=4)||callOn||pairOn||sliding||millis()-last<100)return;
+  last=millis();
+  if(page==4)drawAltimeterPage();else drawGInstrument();   // v7.12.51 A 页（page 4）10fps
 }
 
 // ---- v5.5 跟手换页 ----
@@ -205,6 +363,7 @@ void renderPage(int p, int detail) {
   bool ks = sliding;
   page = p; sliding = false;
   if (p == 3) drawGInstrument();
+  else if (p == 4) drawAltimeterPage();
   else if (p == 2) drawMusic();
   else if (p == 1) { wxDetail = detail; drawWeather(); }
   else if (inNav) drawNavFrame();
@@ -313,7 +472,7 @@ void slideCommit() {
   pageAt = millis();
   memcpy(gfx->getFramebuffer(), slideNew, BYTES);
   needFlush = true; frameIsMap = false;
-  if (page == 3) {
+  if (page == 3 || page == 4) {
     onWaitScreen = false;
   } else if (page == 2) {
     onWaitScreen = false; musicDirty = true; pendingEvt = "T,M,Q";
@@ -332,7 +491,7 @@ void slideCommit() {
 void slideCancel() {
   sliding = false; dragging = false;
   renderPage(page, wxDetail);
-  if (page == 3) onWaitScreen = false;
+  if (page == 3 || page == 4) onWaitScreen = false;
   else if (page == 2) musicDirty = true;
   else if (page == 1) wxDirty = false;
   else if (inNav) navDirty = true;
@@ -409,23 +568,33 @@ void dragEnd() {
 void dragAbort() {
   if (!dragging) return;
   sliding = false; dragging = false;
-  if (page == 3) onWaitScreen = false;
+  if (page == 3 || page == 4) onWaitScreen = false;
   else if (page == 2) musicDirty = true; else if (page == 1) wxDirty = true; else if (inNav) navDirty = true;
 }
 
 // 将触摸点换算到画布坐标。
-// v7.12.35：G 页去掉 CLEAR/SCALE 胶囊——只保留"长按 ≥600ms = 手动归零"（tare + 全清）；
-// v7.12.38：感应区从"上半屏（y<200）"改到**屏幕中央**（以圆心为心、半径 100px 的圆内，覆盖海拔大字），
-// 车把上更好按、不靠边；圆外点击/长按均无动作。
-#define G_HOLD_R 100
+// v7.12.35：G 页去掉 CLEAR/SCALE 胶囊；v7.12.38：感应区改到屏幕中央（圆心 r≤100 圆内）。
+// v7.12.45：**去掉长按**（骑行中一手按不稳、震动下 600ms 长按易失败，且瞬时姿态可能是歪的）——
+// 改为中央 r≤110 圆内双击（两次短点，间隔 ≤G_DOUBLE_MS）：调 tareStable() 用 4 s 慢速均值定零点，
+// 加速/压弯/颠簸中拒绝（NOT LEVEL），成功显示 ZEROED；单击显示 TAP AGAIN 等第二次。圆外点击无动作。
 void gInstrumentTap(int x,int y,unsigned long holdMs=0) {
   float dx=x-CX,dy=y-CX;touchVectorToCanvas(dx,dy);x=lroundf(CX+dx);y=lroundf(CX+dy);
   const int gx=x-CX,gy=y-CX;
   if(gx*gx+gy*gy>G_HOLD_R*G_HOLD_R)return;
-  if(holdMs<600)return;
-  if(gEstimator.tare()){
-    gOutput.clear();gOutput.lateral=0;gOutput.longitudinal=0;   // 倾角零点、MAX 峰值全清
-    drawGInstrument();
+  const uint32_t now=millis();
+  if(holdMs>=1200){gLastTapAt=0;return;}                  // v7.12.50：按住 ≥1.2 s 视为扶着屏幕，不算点击
+  if(gLastTapAt&&uint32_t(now-gLastTapAt)<=G_DOUBLE_MS) {
+    gLastTapAt=0;
+    const int r=gEstimator.tareStable();
+    snprintf(gZeroHint,sizeof(gZeroHint),"%s",r==0?"ZEROED":r==1?"NOT READY":"NOT LEVEL");
+    gZeroHintUntil=now+(r==0?1500u:2000u);
+    if(r==0){gOutput.clear();gOutput.lateral=0;gOutput.longitudinal=0;}   // 倾角零点、MAX 峰值全清
+    if(page==4)drawAltimeterPage();else drawGInstrument();
+  } else {
+    gLastTapAt=now;
+    snprintf(gZeroHint,sizeof(gZeroHint),"TAP AGAIN");
+    gZeroHintUntil=now+G_DOUBLE_MS;
+    if(page==4)drawAltimeterPage();else drawGInstrument();
   }
 }
 

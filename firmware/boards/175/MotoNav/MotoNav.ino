@@ -277,7 +277,7 @@ void loop() {
   if(deviceControls.activityWake(navigating,pairOn || pairReq || callOn))controlWake();
   if(!deviceControls.asleep && knownPower && deviceControls.sleepDue(millis(),idlePowerOffTimer.since,
       idlePowerSupply.batteryOnly,navigating || interacting))controlSleep();
-  gInstrumentTick(!deviceControls.asleep && (inNav || cruiseOn || page==3));
+  gInstrumentTick(!deviceControls.asleep && (inNav || cruiseOn || page==3 || page==4));   // v7.12.51：A 页也要采样
   if(!deviceControls.asleep) {
   gInstrumentPageTick();
   if(controlWakeFrame) {

@@ -102,7 +102,7 @@ void animateCat() {
 #include "../../FixedPageLayout.h"
 // 固定位置：音乐在左、导航居中、天气在右；降雨在天气上方、预警在下方。
 void drawGInstrument();
-int page = 0;                               // 0 = 导航 / 首页，1 = 天气，2 = 音乐，3 = 本地 G 仪表
+int page = 0;                               // 0 = 导航 / 首页，1 = 天气，2 = 音乐，3 = G 仪表，4 = A 页（海拔姿态）
 int wxDetail = 0;                           // 天气列：0 = 天气，1 = 上方降雨，2 = 下方预警
 unsigned long pageAt = 0;
 
@@ -133,7 +133,7 @@ void drawWaiting(int st) {
   waitSt = st;
   if(deviceControls.asleep)return;
   if (sliding) return;                                                 // v5.5 正在滑动：滑完再画
-  if (page == 3) { onWaitScreen = false; return; }
+  if (page == 3 || page == 4) { onWaitScreen = false; return; }   // v7.12.51：G 页与 A 页都不重画首页
   if (page == 2) { onWaitScreen = false; musicDirty = true; return; }
   if (page == 1) { onWaitScreen = false; wxDirty = true; return; }   // v5.3 正在看天气：先不画首页，滑回来时再画
   gfx->fillScreen(C_BLACK);

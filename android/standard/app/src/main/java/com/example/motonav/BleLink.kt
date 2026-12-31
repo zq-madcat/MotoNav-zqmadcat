@@ -97,7 +97,7 @@ object BleLink {
         val old = gatt
         gatt = null
         old?.let { session.clear(it) }
-        ready = false; verified = false; buildingsSupported = false; zmapSupported = false
+        ready = false; verified = false; buildingsSupported = false; zmapSupported = false; gMotionSupported = false
         mediaBitmaps.reset()
         capabilityQuerySent = false; rxChar = null; mtu = 23
         phyText = "?"; burstStart = 0L
@@ -139,6 +139,7 @@ object BleLink {
     private var burstBytes = 0L
     @Volatile var buildingsSupported = false
     @Volatile var zmapSupported = false
+    @Volatile var gMotionSupported = false             // v8.3.52 圆屏 CAP,GMOT,1：每秒上报 #GM 运动状态（水平仪自动回中用）
     @Volatile var screenStats = ""                    // v2.0.1 圆屏发来的帧率统计
     @Volatile var screenProf = ""                     // v5.8 每帧各步骤用时
     @Volatile var screenFps = ""                      // v2.6 给新界面用：帧率、屏幕速度、快速刷屏
@@ -407,6 +408,10 @@ object BleLink {
             return
         }
         if(msg=="CAP,HID,1") { handler.post { sendEvent("#HM,0") }; return }
+        if(msg=="CAP,GMOT,1") {   // v8.3.52 运动状态上报（对齐 iOS GMotionReporter）
+            handler.post { gMotionSupported=true; Altimeter.refreshMotion() }
+            return
+        }
         if(msg=="CAP,BLD,1") {
             markVerified()
             handler.post { if(!buildingsSupported) { buildingsSupported=true;MapFeeder.onBuildingCapability() } }

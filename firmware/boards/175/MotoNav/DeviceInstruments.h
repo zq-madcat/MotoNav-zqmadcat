@@ -134,6 +134,16 @@ void gDiagnostic(bool force=false) {
     gEstimator.quietSeconds,int(gCurrentMotion()),gEstimator.mount.ref,gEstimator.mount.angle,
     gEstimator.runtimeBias.x,gEstimator.runtimeBias.y,gEstimator.runtimeBias.z,gLastBatchSamples,gLastBatchDt,
     (unsigned long)gLastPollGap,(unsigned long)gResets,(unsigned long)uint32_t(now-gMotion.at));
+  // v7.12.45 水平仪自动回中/回中交互诊断：af/aslow 是低通与 4 s 慢速加速度模长（1g 表示无加减速），
+  // wslow 是慢速角速度模长 (°/s，压弯/转弯中大)，win 是长窗累计秒数与合格/总帧，pass/fix/last 是长窗通过次数、
+  // 修正次数、上次横滚修正角（度，正=向右），biasfix 是零偏窗口更新次数，tare 是回中次数。
+  Serial.printf("G auto af=%.4f aslow=%.4f wslow=%.2f win=%.1f good=%d/%d winN=%lu pass=%lu fix=%lu last=%.2f biasfix=%lu tare=%lu\n",
+    gEstimator.aFiltValid?GInstrument::norm(gEstimator.aFilt):0.0f,
+    gEstimator.aSlowValid?GInstrument::norm(gEstimator.aSlow):0.0f,
+    gEstimator.aSlowValid?GInstrument::norm(gEstimator.wSlow):0.0f,
+    gEstimator.winSec,gEstimator.winGood,gEstimator.winN,
+    (unsigned long)gEstimator.winCount,(unsigned long)gEstimator.winPass,(unsigned long)gEstimator.autoFixCount,
+    gEstimator.lastFixDeg,(unsigned long)gEstimator.biasFixCount,(unsigned long)gEstimator.tareCount);
   gLastSamples=gSamples;gCpuUs=0;
 }
 void gInstrumentBegin(){
@@ -230,7 +240,7 @@ void gInstrumentSample(GInstrument::Vec av,GInstrument::Vec wv,uint32_t now,floa
 void gInstrumentTick(bool active){
   uint32_t cpuAt=micros();const uint32_t now=millis();
   const bool recording=gStream.holdsPower(now,bleConnected&&bleAuthed);
-  const bool visible=page==3&&!deviceControls.asleep;
+  const bool visible=(page==3||page==4)&&!deviceControls.asleep;   // v7.12.51：A 页(4)与 G 页共用采样
   const GInstrument::Motion motion=gCurrentMotion();
   const bool calibrationAllowed=motion!=GInstrument::Motion::Moving;
   // v7.12.32：已校准过挂载（NVS 有 gmount2）就不再每次进 G 页自动重校——之前 gCalibration=true 会把

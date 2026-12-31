@@ -13,8 +13,12 @@ inline Target move(int page, int detail, bool horizontal, int sign) {
     if (page == 1 && detail == 0 && sign > 0) return {0, 0, true};
     return none;
   }
+  // v7.12.52 修正（鸿哥）：首页夹在 A 页与 G 页之间——首页上滑 → G 页(3)，首页下滑 → A 页(4)；
+  // G 页下滑回首页，A 页上滑回首页（G 与 A 之间不直接切换）
   if (page == 0 && sign < 0) return {3, 0, true};
   if (page == 3 && sign > 0) return {0, 0, true};
+  if (page == 0 && sign > 0) return {4, 0, true};
+  if (page == 4 && sign < 0) return {0, 0, true};
   if (page != 1) return none;
   if (detail == 0) return {1, sign > 0 ? 1 : 2, true};
   if (detail == 1 && sign < 0) return {1, 0, true};
@@ -30,15 +34,15 @@ inline int weatherRow(int detail) { return detail == 1 ? 0 : detail == 2 ? 2 : 1
 constexpr int DOT_DIM = 0x4208;
 inline void drawPageDots(int page, int detail, bool inNav) {
   if (page == 0 && inNav) return;
-  if (page != 3) {
+  if (page != 3 && page != 4) {
     const int pageOrder[] = {2, 0, 1};
     for (int i = 0; i < 3; i++) {
       aaDisc(CX + (i - 1) * 20, 444, 4, page == pageOrder[i] ? C_WHITE : DOT_DIM);
     }
   }
-  if (page == 0 || page == 3) for (int i = 0; i < 2; i++) {
-    // v7.12.36 G 页指南针环扩大到 r=204，分页点外移到 444；首页保持 438
-    aaDisc(page == 3 ? 444 : 438, CX + (i * 2 - 1) * 9, 3, (page == 3) == (i == 1) ? C_WHITE : DOT_DIM);
+  // v7.12.52 纵向三点：上=A 页、中=首页（高亮）、下=G 页；G、A 页不画点（沿用 v7.12.42 定案）
+  if (page == 0) for (int i = 0; i < 3; i++) {
+    aaDisc(438, CX + (i - 1) * 11, 3, i == 1 ? C_WHITE : DOT_DIM);
   }
   if (page == 1) for (int i = 0; i < 3; i++) {
     aaDisc(438, CX + (i - 1) * 18, 3, i == weatherRow(detail) ? C_WHITE : DOT_DIM);
