@@ -170,6 +170,11 @@ class NavActivity : AppCompatActivity() {
 
     // ================= 高德导航地图 =================
 
+    /** v8.3.51：给 AmapCaptureHost 出路口模型图用 —— 导航界面自带的可见高德地图（持续渲染） */
+    fun naviMap(): com.amap.api.maps.AMap? = try {
+        if (::naviView.isInitialized) naviView.map else null
+    } catch (_: Throwable) { null }
+
     private fun makeOptions(): AMapNaviViewOptions {
         val o = AMapNaviViewOptions()
         o.setLayoutVisible(false)              // 不要高德自带的按钮和面板，界面我们自己画

@@ -2,6 +2,7 @@
 // 导航状态重置、文字命令和总消息入口。由 MotoNav.ino 按依赖顺序包含，仅编译一次。
 void resetNavState() {
   cancelPendingRaster();
+  crossReset();                                         // v7.12.45 清掉路口放大图
   trafficLightFrame.clear();trafficLightLab.clear();
   if (idlePowerOffNavigationActive(true, inNav, cruiseOn, navDir == "A"))
     idlePowerOffReset(&idlePowerOffTimer, millis());
@@ -360,6 +361,11 @@ void handleText(const String &m) {
   if (m.startsWith("#h")) {                              // v5.0 更快路线：省几分钟；只有 #h 表示收起
     if (m.length() > 3) { fasterMin = m.substring(3).toInt(); fasterAt = max(1UL, millis()); } else fasterAt = 0;
     navDirty = true; return;
+  }
+  if (m.startsWith("#X,")) {                             // v7.12.45 路口放大图显示开关（图片收齐后才有内容）
+    crossOn = (m.length() > 3 && m.charAt(3) == '1');
+    navDirty = true;
+    return;
   }
   if (m.startsWith("#x,")) { gpsWeak = m.substring(3).toInt() != 0; navDirty = true; return; }   // v5.0 GPS 信号弱
   if (m.startsWith("#u")) {                              // v5.0 路况：起,止,状态,...；只有 #u 表示清空

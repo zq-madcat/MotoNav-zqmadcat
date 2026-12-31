@@ -29,6 +29,7 @@ void animateRing() {
 void drawNavFrame() {
   onWaitScreen = false;                                 // v3.6 离开首页，猫猫不再动
   if (mapModeActive()) { drawMapFrame(); return; }      // v2.0 小地图
+  const bool cx = crossActive();                        // v7.12.47 放大图不再接管整屏：叠在中间偏上，其它照常画
   viewInit = false;
   if (cruiseOn) {                                       // v4.8 巡航但还没有地图：只显示车速和测速
     gfx->fillScreen(C_BLACK);
@@ -61,18 +62,27 @@ void drawNavFrame() {
   drawStatus();
   drawSpeedBlock(over);
 
-  // 中间图标
-  // v1.8.2 图标可用区域：车速下方 ~ 车道（或距离数字）上方，各留 8 像素
-  float iconTop = ICON_TOP, iconBot = (lanes ? LANES_Y : DIST_Y) - 8;
-  if (isFar)     drawPreview(navDir, iconCy, 0.66f * laneK, iconTop, iconBot);
-  else if (isS)  drawBigIcon("S", C_WHITE, iconCy, laneK, iconTop, iconBot);
-  else           drawBigIcon(navDir, navDist <= STAGE_NEAR_M ? C_ORANGE : C_WHITE, iconCy, laneK, iconTop, iconBot);
+  if (!cx) {
+    // 中间图标
+    // v1.8.2 图标可用区域：车速下方 ~ 车道（或距离数字）上方，各留 8 像素
+    float iconTop = ICON_TOP, iconBot = (lanes ? LANES_Y : DIST_Y) - 8;
+    if (isFar)     drawPreview(navDir, iconCy, 0.66f * laneK, iconTop, iconBot);
+    else if (isS)  drawBigIcon("S", C_WHITE, iconCy, laneK, iconTop, iconBot);
+    else           drawBigIcon(navDir, navDist <= STAGE_NEAR_M ? C_ORANGE : C_WHITE, iconCy, laneK, iconTop, iconBot);
 
-  // 车道、距离、路名、底部信息
-  if (lanes) drawLanes(LANES_Y);
-  printCentered(distText(navDist), CX, lanes ? DIST_Y_LANE : DIST_Y, lanes ? 6 : 7, C_WHITE);
-  drawTextImg(0, lanes ? ROAD_Y_LANE : ROAD_Y, 0xDD);
-  drawTextImg(1, BOTTOM_Y, 0x99);                      // v1.7.3：常驻显示
+    // 车道、距离、路名、底部信息
+    if (lanes) drawLanes(LANES_Y);
+    printCentered(distText(navDist), CX, lanes ? DIST_Y_LANE : DIST_Y, lanes ? 6 : 7, C_WHITE);
+    drawTextImg(0, lanes ? ROAD_Y_LANE : ROAD_Y, 0xDD);
+    drawTextImg(1, BOTTOM_Y, 0x99);                    // v1.7.3：常驻显示
+  } else {
+    // v7.12.47 放大图叠加：图 320×180 居中偏上（y 116~296），盖住转向图标/车道（让位给路口大图）；
+    //           距离数字、路名、底部信息改画到图下方重新排（原位置 270/334/372 会被图盖掉上半）
+    crossDraw();
+    printCentered(distText(navDist), CX, 300, 6, C_WHITE);
+    drawTextImg(0, 352, 0xDD);
+    drawTextImg(1, 392, 0x99);
+  }
   drawNavHints(128);                                    // v5.0
   needFlush = true;
 }

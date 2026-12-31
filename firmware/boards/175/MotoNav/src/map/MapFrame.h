@@ -6,6 +6,8 @@ uint32_t profAcc[PROF_N];
 uint32_t profT = 0;
 static inline void profMark(int i) { uint32_t n = micros(); profAcc[i] += n - profT; profT = n; }
 
+// v7.12.47 路口放大图不再接管整屏：地图页/导航页照常绘制，图 320×180 叠在中间偏上（y 116~296，见 CrossImage.h CROSS_PAGE_CY）。
+// 地图页在末尾 crossDraw() 叠加（底部转向徽标/距离/车速/限速牌/状态栏仍可见，车头位置 y=262 会被图盖住）。
 void drawMapFrame() {
   unsigned long t = millis();
   lastMapDraw = t;
@@ -134,7 +136,7 @@ void drawMapFrame() {
   profMark(6);
   drawMapSpeed(over);
   profMark(7);
-  drawMapLanes();                                       // v3.3 车道（车速下面）
+  if (!crossActive()) drawMapLanes();                   // v3.3 车道（车速下面）；v7.12.47 放大图会盖住这一带，跳过
   profMark(8);
   drawMapBadge();
   profMark(9);
@@ -142,6 +144,7 @@ void drawMapFrame() {
   drawNavHints(300);                                    // v5.0 重新规划中 / 更快路线 / GPS 信号弱
   drawBattery(CX - 16, 18, true);                         // v6.8 电量（车速上方）；v7.2 带黑底
   profMark(10);
+  if (crossActive()) crossDraw();                       // v7.12.47 放大图叠加在地图之上（不刷黑、不接管）
   // v2.9 小地图里不画顶部的蓝牙小圆点（会和 N 标记重叠；能收到地图就说明连着）
   needFlush = true;
   mapFrames++;

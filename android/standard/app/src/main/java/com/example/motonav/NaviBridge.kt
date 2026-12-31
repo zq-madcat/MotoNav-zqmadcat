@@ -1,6 +1,7 @@
 package com.example.motonav
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -14,7 +15,9 @@ import com.amap.api.navi.AmapNaviType
 import com.amap.api.navi.AmapPageType
 import com.amap.api.navi.INaviInfoCallback
 import com.amap.api.navi.NaviSetting
+import com.amap.api.navi.model.AMapModelCross
 import com.amap.api.navi.model.AMapNaviCameraInfo
+import com.amap.api.navi.model.AMapNaviCross
 import com.amap.api.navi.model.AMapNaviLocation
 import com.amap.api.navi.model.NaviInfo
 import com.amap.api.services.core.ServiceSettings
@@ -53,6 +56,16 @@ object NaviBridge {
     @Volatile var extraInfo = ""
     @Volatile var laneRaw = "（还没收到车道信息）"
     @Volatile var camRaw = "（还没收到电子眼信息）"
+    @Volatile var crossRaw = "（还没收到路口放大图回调）"   // v8.3.45 诊断：路口放大图回调历史（诊断弹窗显示）
+    // v8.3.46 诊断改保留最近 12 条：原单行会被后到的 hideModeCross / hideCross 覆盖，看不到之前的 showModeCross/showCross
+    private val crossLog = ArrayDeque<String>()
+    private fun logCross(line: String) {
+        synchronized(crossLog) {
+            crossLog.addLast("${hhmmss()} $line")
+            while (crossLog.size > 12) crossLog.removeFirst()
+            crossRaw = crossLog.joinToString("\n")
+        }
+    }
 
     // ---- v3.0 给自己的导航界面用（界面每 0.2 秒读一次）----
     @Volatile var uiDir = ""                  // 圆屏方向代码：L/R/SL/SR/U/S/A
@@ -86,7 +99,12 @@ object NaviBridge {
     private var listener: AMapNaviListener? = null
 
     private val handler = Handler(Looper.getMainLooper())
+    private fun hhmmss(): String = try { java.time.LocalTime.now().withNano(0).toString() } catch (_: Throwable) { "" }
     private const val TICK_MS = 100L          // 推算频率：每秒 10 次（v7.2 原来 5 次，数字倒数更顺）
+    // v8.3.47 模型图出图尺寸（与固件 v7.12.46 接管画面 320×180 对应）；出图是异步的，show/hide 时 crossToken++，过期回调丢弃
+    private const val MODEL_CROSS_W = 320
+    private const val MODEL_CROSS_H = 180
+    private var crossToken = 0
     /** v7.2 预判提前量（秒）：显示“再过一点点”的距离，抵消 GPS 和传输的延迟（和小地图共用一个设置） */
     private fun leadS() = MapFeeder.leadMs / 1000.0
     private const val MAX_PREDICT_S = 1.2     // v1.8.1：超过 1.2 秒没新数据就不再推算（原 3 秒），减少急停时的误差
@@ -298,6 +316,8 @@ object NaviBridge {
 
     private fun resetState() {
         handler.removeCallbacks(tick)
+        crossToken++                                     // v8.3.47 在途模型图出图作废
+        CrossFeeder.hideCross()                          // v8.3.44 路口放大图随导航会话清除
         tripStartAt = 0L; tripMeters = 0.0; tripMaxKmh = 0; tripLat = Double.NaN; tripLng = Double.NaN   // v7.9
         active = false
         curDir = ""; curStep = -1; curAngle = null; angleKey = ""; lastRouteKey = ""
@@ -794,6 +814,63 @@ object NaviBridge {
                     "updateCameraInfo" -> onCameras(args?.getOrNull(0) as? Array<*>)
                     "showLaneInfo" -> onLaneInfo(args)
                     "hideLaneInfo" -> onLaneHide()
+                    // v8.3.44 路口放大图：高德实景图 → 圆屏（CrossPacket type 5）；模型图需要 AMap 宿主，这里只清旧图
+                    // v8.3.45 诊断：每次回调写 crossRaw（诊断弹窗显示），确认自建导航(AMapNavi + startNavi)是否真的回调
+                    "showCross" -> {
+                        crossToken++                             // v8.3.47 取消在途模型图出图（实景图优先）
+                        val cross = args?.getOrNull(0) as? AMapNaviCross
+                        val bmp = try { cross?.bitmap } catch (_: Throwable) { null }
+                        val cap = if (BleLink.crossSupported) "圆屏支持 CAP,CROSS" else "圆屏不支持 CAP,CROSS（固件未升级?）"
+                        if (bmp != null && !bmp.isRecycled) {
+                            val info = try { "getW=${cross?.width}×getH=${cross?.height}" } catch (_: Throwable) { "getW=?" }
+                            logCross("showCross ${bmp.width}×${bmp.height}（$info）· 路口 ${uiDist}m · $cap")
+                            // 高德可能复用内部 Bitmap，先复制一份再切主线程
+                            val copy = try { bmp.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null }
+                            if (copy != null) handler.post {
+                                try { if (arrivalSession.isOpen(epoch)) CrossFeeder.sendCross(copy) }
+                                finally { copy.recycle() }
+                            } else logCross("showCross copy 失败 · $cap")
+                        } else {
+                            logCross("showCross 但位图为空 · 路口 ${uiDist}m · $cap")
+                        }
+                    }
+                    "hideCross" -> {
+                        crossToken++
+                        logCross("hideCross · 路口 ${uiDist}m")
+                        handler.post { if (arrivalSession.isOpen(epoch)) CrossFeeder.hideCross() }
+                    }
+                    "showModeCross" -> {
+                        // v8.3.47 模型图（城区路口的主角）：用 AmapCaptureHost 的 AMap 离屏出位图 → CrossFeeder → 圆屏
+                        val mode = args?.getOrNull(0) as? AMapModelCross
+                        val buf = try { mode?.getPicBuf1() } catch (_: Throwable) { null }
+                        val bytes = buf?.size ?: 0
+                        val cap = if (BleLink.crossSupported) "圆屏支持 CAP,CROSS" else "圆屏不支持 CAP,CROSS（固件未升级?）"
+                        logCross("showModeCross 模型图 $bytes 字节 · 路口 ${uiDist}m · $cap")
+                        val token = ++crossToken
+                        if (buf != null && buf.isNotEmpty() && BleLink.crossSupported) {
+                            handler.post {
+                                if (token != crossToken || !arrivalSession.isOpen(epoch)) { logCross("模型图出图前已取消"); return@post }
+                                val t0 = SystemClock.elapsedRealtime()
+                                AmapCaptureHost.createModelCross(buf, MODEL_CROSS_W, MODEL_CROSS_H) { bmp, err ->
+                                    handler.post {
+                                        val ms = SystemClock.elapsedRealtime() - t0
+                                        if (token != crossToken || !arrivalSession.isOpen(epoch)) { logCross("模型图出图 ${ms}ms 已过期丢弃"); return@post }
+                                        if (bmp == null || bmp.isRecycled) { logCross("模型图出图失败 ${ms}ms：${err ?: "空图"}"); return@post }
+                                        logCross("模型图出图 ${bmp.width}×${bmp.height} ${ms}ms → 发送")
+                                        val copy = try { bmp.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null }
+                                        if (copy != null) {
+                                            try { CrossFeeder.sendCross(copy) } finally { copy.recycle() }
+                                        } else logCross("模型图 copy 失败")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "hideModeCross" -> {
+                        crossToken++
+                        logCross("hideModeCross · 路口 ${uiDist}m")
+                        handler.post { if (arrivalSession.isOpen(epoch)) CrossFeeder.hideCross() }
+                    }
                     "onArriveDestination" -> finish("A,0", "已到达目的地",epoch)
                     "onEndEmulatorNavi" -> if (arrivalSession.isSimulation(epoch)) finish("A,0", "模拟导航结束",epoch)
                     // v7.9 到达自己加的途经点：圆屏放 3 秒短特效

@@ -20,6 +20,7 @@ void sendPendingAck() {
     txChar->notify();
     txChar->setValue((uint8_t *)"CAP,HID,1", 9); txChar->notify();
     txChar->setValue((uint8_t *)"CAP,LYR,1", 9); txChar->notify();
+    txChar->setValue((uint8_t *)"CAP,CROSS,1", 11); txChar->notify();   // v7.12.45 路口放大图（bulk type 5）
     pendingHidStatus = String("HID,") + (hidMusicMode ? 1 : 0) + "," + (hidMediaReady() ? 1 : 0);
     appleMedia.resend();
     pendingLyricsStatus = String("ML,") + (musicLyrics ? 1 : 0);
@@ -49,6 +50,7 @@ void sendPendingAck() {
     txChar->setValue((uint8_t *)"CAP,IMU,1",9);txChar->notify();
     txChar->setValue((uint8_t *)"CAP,GLOG,1",10);txChar->notify();
     txChar->setValue((uint8_t *)"CAP,GMOT,1",10);txChar->notify();
+    txChar->setValue((uint8_t *)"CAP,CROSS,1", 11); txChar->notify();   // v7.12.45 路口放大图
     deviceControls.dirty=true;controlPowerStatus();
     pendingBuildingCapability=false;
   }

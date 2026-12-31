@@ -172,8 +172,25 @@ import androidx.appcompat.app.AppCompatActivity
  *          第一次 GPS 航向到来后从当前显示角度按 α 平滑拉正到融合航向
  *   v8.3.43 指南针顺滑：GAME 传感器 50 Hz；#H 发送门限 3°/200ms → 1°/80ms（对齐圆屏 10 fps 重绘）；
  *          磁航向兜底阶段不再直接驱动显示，改由陀螺增量驱动 + 磁航向慢拉（MAG_PULL_ALPHA=0.12）
+ *   v8.3.44 路口放大图：高德 showCross(AMapNaviCross) → CrossPacket(type 5) → 圆屏；诊断弹窗加「路口放大图」段
+ *   v8.3.45 路口诊断：NaviBridge.crossRaw 记录 showCross/hideCross/showModeCross/hideModeCross（含位图尺寸与圆屏能力），
+ *          CrossFeeder.lastInfo 记录缩放/编码/包大小/发送/隐藏
+ *   v8.3.46 诊断改保留历史：crossRaw 留最近 12 条回调、lastInfo 留最近 6 条发送记录（带 uiDist 路口距离），
+ *          避免被后到的 hideModeCross / hideCross 覆盖
+ *   v8.3.47 模型图出图：showModeCross → AmapCaptureHost 用现有高德 AMap 的 AMapModeCrossOverlay.createModelCrossBitMap
+ *          出 320×180 位图（异步，耗时记诊断）→ CrossFeeder（目标区 320×180）→ 圆屏接管画面（固件 v7.12.46）；
+ *          crossToken 丢弃过期出图；无图时 hideCross 不再空发 #X,0
+ *   v8.3.48 模型图出图修复：AMapModeCrossOverlay.createModelCrossBitMap 内部硬编码资源 ID 0x7f0200cc 在宿主 APK 不存在
+ *          （decodeResource 抛 NotFoundException 被 SDK 吞掉 → 无回调）→ AmapCaptureHost 改直接构造 CrossOverlay
+ *          (AVectorCrossAttr + 占位 res + setImageMode(true) + setData)；加 3s 出图超时诊断
+ *   v8.3.49 模型图出图加渲染驱动 + 兜底：8.3.48 实测 imageMode 3s 无回调 → 每 400ms wakeRender(moveCamera 同视角) 让隐藏地图
+ *          画帧；2.5s 仍无图则改为显示模式画到隐藏地图左上 320×180（不透明黑底）→ getMapScreenShot 截 1440² 裁剪
+ *   v8.3.50 兜底诊断：显示模式 overlay 仍画不出来 → 占位纹理 2×2 透明改 32×32 橙点；首截延迟 0.5→1.2s；
+ *          反射读 CrossOverlay 底层 native 指针/inBundle 写到 AmapCaptureHost.crossDiag（诊断弹窗）
+ *   v8.3.51 实测 host 地图上 ni 非 0 且 inBundle=true 但仍不出图/不绘制 → 出图改用导航界面 AMapNaviView 的可见地图
+ *          （NavActivity.naviMap()，导航中持续渲染；不在前台时退回隐藏地图），crossDiag 带 host/nav 前缀
  */
-const val APP_VERSION = "v8.3.43"
+const val APP_VERSION = "v8.3.51"
 
 class MainActivity : AppCompatActivity() {
     // ---------------- 配色（罪恶都市夜景：深紫黑底、霓虹粉、青色） ----------------
@@ -1450,7 +1467,8 @@ class MainActivity : AppCompatActivity() {
                     "语音广播：${NaviVoice.broadcastInfo}\n" +
                     Altimeter.diagText() + "\n" +
                     "\n车道原始数据：\n${NaviBridge.laneRaw}\n" +
-                    "\n电子眼原始数据：\n${NaviBridge.camRaw}"
+                    "\n电子眼原始数据：\n${NaviBridge.camRaw}\n" +
+                    "\n路口放大图：\n${NaviBridge.crossRaw}\n${CrossFeeder.lastInfo}\n${AmapCaptureHost.crossDiag}"
             }
         }
     }

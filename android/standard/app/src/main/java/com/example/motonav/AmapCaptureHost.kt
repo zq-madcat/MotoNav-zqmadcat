@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -17,8 +19,12 @@ import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.TextureMapView
 import com.amap.api.maps.model.CameraPosition
+import com.amap.api.maps.model.CrossOverlay
+import com.amap.api.maps.model.CrossOverlayOptions
 import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.LatLngBounds
+import com.autonavi.base.ae.gmap.gloverlay.AVectorCrossAttr
+import java.util.concurrent.atomic.AtomicBoolean
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 
@@ -175,6 +181,175 @@ class AmapCaptureHost private constructor(private val context: Context,private v
         done(shot,reason)
     }
     override fun cancelCapture() { finish(null,"高德取图已暂停，保留当前地图") }
+
+    /** 路口模型图矢量属性：绘制区域 (0,0)-(w,h)。opaqueBlack=true 用于截图兜底（不透明黑底，与圆屏黑底一致） */
+    private fun newCrossAttr(w: Int, h: Int, opaqueBlack: Boolean): AVectorCrossAttr {
+        val density = context.resources.displayMetrics.density
+        return AVectorCrossAttr().apply {
+            stAreaRect = Rect(0, 0, w, h)
+            stAreaColor = if (opaqueBlack) Color.argb(255, 0, 0, 0) else Color.argb(217, 95, 95, 95)
+            stArrowBorderColor = Color.argb(0, 0, 50, 20)
+            fArrowBorderWidth = (22 * density + 0.5f).toInt()
+            fArrowLineWidth = (18 * density + 0.5f).toInt()
+            stArrowLineColor = Color.argb(255, 255, 253, 65)
+            dayMode = true
+        }
+    }
+
+    /** v8.3.49 唤醒隐藏地图的渲染：moveCamera 到当前视角（不变）→ resetRenderTime 让引擎再画几帧。
+     *  只在没在抓底图时调用（不打断 capture 的相机/截图回调）。 */
+    private fun wakeRender(amap: AMap) {
+        try { amap.moveCamera(CameraUpdateFactory.newCameraPosition(amap.cameraPosition)) } catch (_: Throwable) {}
+    }
+
+    private fun removeCrossOverlay(o: CrossOverlay?) {
+        if (o != null) try { o.remove() } catch (_: Throwable) {}
+    }
+
+    /** v8.3.49 路口模型图出图：
+     *  - 阶段1：CrossOverlay(imageMode=true) 离屏出位图，同时每 400ms 唤醒渲染（隐藏地图空闲时 GL 不画帧 → native 不出图）；
+     *  - 阶段2（2.5s 未出图）：兜底 —— 用显示模式把矢量画到隐藏地图左上 w×h（不透明黑底），getMapScreenShot 截 1440×1440 再裁剪。 */
+    private fun createModelCrossBitmap(picBuf: ByteArray, w: Int, h: Int, done: (Bitmap?, String?) -> Unit, amap: AMap) {
+        // v8.3.50 占位纹理从 2×2 全透明改成 32×32 橙色圆点（防 native 对空纹理直接放弃）
+        val placeholder = try {
+            Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).also { b ->
+                val c = android.graphics.Canvas(b)
+                val p = android.graphics.Paint().apply { isAntiAlias = true; color = Color.argb(255, 255, 140, 0) }
+                c.drawCircle(16f, 16f, 10f, p)
+            }
+        } catch (_: Throwable) { null }
+        if (placeholder == null) { done(null, "占位图创建失败"); return }
+        ModelCrossJob(picBuf, w, h, done, placeholder, amap).start()
+    }
+
+    /** v8.3.50 诊断：反射读 CrossOverlay 底层的 native 实例指针与是否已进 bundle（定位 CrossOverlay 为何不画/不出图） */
+    private fun overlayDiag(tag: String, ov: CrossOverlay?) {
+        try {
+            if (ov == null) { crossDiag = "$tag ov=null"; return }
+            val fa = CrossOverlay::class.java.getDeclaredField("a"); fa.isAccessible = true
+            val ico = fa.get(ov) ?: run { crossDiag = "$tag a=null"; return }
+            val gl = ico.javaClass.methods.firstOrNull { it.name == "getGLOverlay" }?.invoke(ico)
+                ?: run { crossDiag = "$tag gl=null"; return }
+            val ni = (gl.javaClass.methods.firstOrNull { it.name == "getNativeInstatnce" }?.invoke(gl) as? Long) ?: -1L
+            var inBundle = false
+            try {
+                val fb = gl.javaClass.superclass.getDeclaredField("mIsInBundle"); fb.isAccessible = true
+                inBundle = fb.getBoolean(gl)
+            } catch (_: Throwable) {}
+            crossDiag = "$tag ni=${if (ni != 0L) "0x" + java.lang.Long.toHexString(ni) else "0"} inBundle=$inBundle"
+        } catch (e: Throwable) {
+            crossDiag = "$tag diag异常:${e.message}"
+        }
+    }
+
+    private inner class ModelCrossJob(
+        private val picBuf: ByteArray, private val w: Int, private val h: Int,
+        private val done: (Bitmap?, String?) -> Unit, private val placeholder: Bitmap,
+        private val amap: AMap
+    ) {
+        private val finished = AtomicBoolean(false)
+        private var overlay1: CrossOverlay? = null
+        private var overlay2: CrossOverlay? = null
+        private var wake: Runnable? = null
+        private val src = if (amap === map) "host" else "nav"     // v8.3.51 诊断：host=AmapCaptureHost 隐藏地图，nav=导航界面 AMapNaviView 的可见地图
+
+        fun finish(b: Bitmap?, err: String?) {
+            if (!finished.compareAndSet(false, true)) return
+            val w1 = wake; wake = null
+            if (w1 != null) handler.removeCallbacks(w1)
+            val o1 = overlay1; overlay1 = null
+            val o2 = overlay2; overlay2 = null
+            handler.post {
+                removeCrossOverlay(o1); removeCrossOverlay(o2)
+                done(b, err)
+            }
+        }
+
+        fun start() {
+            try {
+                // addCrossVector 要求 getRes() 非空（占位纹理，imageMode 下不用于画图）
+                val ov = amap.addCrossOverlay(CrossOverlayOptions().setAttribute(newCrossAttr(w, h, false)).setRes(placeholder))
+                if (ov == null) { finish(null, "addCrossOverlay 返回 null"); return }
+                overlay1 = ov
+                ov.setGenerateCrossImageListener(object : CrossOverlay.GenerateCrossImageListener {
+                    override fun onGenerateComplete(bitmap: Bitmap?, code: Int) {
+                        handler.post {
+                            if (bitmap == null || bitmap.width <= 0) finish(null, "imageMode 空图 code=$code")
+                            else finish(bitmap, null)
+                        }
+                    }
+                })
+                ov.setImageMode(true)
+                ov.setData(picBuf)
+                handler.postDelayed({ if (overlay1 === ov) overlayDiag("$src imageMode", ov) }, 300)
+            } catch (e: Throwable) {
+                finish(null, e.message ?: "imageMode 异常"); return
+            }
+            val w1 = object : Runnable {
+                var n = 0
+                override fun run() {
+                    if (finished.get()) return
+                    // 可见导航地图一直在渲染，不用唤醒；隐藏地图空闲不画帧才要 wake（抓图进行中不打扰）
+                    if (amap === map && pending == null) wakeRender(amap)
+                    if (++n < 6) handler.postDelayed(this, 400)
+                }
+            }
+            wake = w1
+            handler.postDelayed(w1, 100)
+            handler.postDelayed({ if (!finished.get()) startFallback() }, 2500)
+        }
+
+        fun startFallback() {
+            if (finished.get()) return
+            val old = overlay1; overlay1 = null
+            removeCrossOverlay(old)
+            try {
+                val ov = amap.addCrossOverlay(CrossOverlayOptions().setAttribute(newCrossAttr(w, h, true)).setRes(placeholder))
+                if (ov == null) { finish(null, "兜底 addCrossOverlay 返回 null"); return }
+                overlay2 = ov
+                ov.setImageMode(false)
+                ov.setData(picBuf)
+                ov.setVisible(true)
+                handler.postDelayed({ if (overlay2 === ov) overlayDiag("$src fallback", ov) }, 300)
+            } catch (e: Throwable) {
+                finish(null, "兜底 overlay 异常：${e.message}"); return
+            }
+            if (amap === map) wakeRender(amap)
+            tryShot(0)
+        }
+
+        fun tryShot(n: Int) {
+            if (finished.get()) return
+            if (n >= 4) { finish(null, "兜底截图失败（4 次）"); return }
+            handler.postDelayed({
+                if (finished.get()) return@postDelayed
+                if (amap === map && pending != null) { tryShot(n); return@postDelayed }   // 等底图抓图结束再截
+                if (amap === map) wakeRender(amap)
+                val replied = AtomicBoolean(false)
+                val retry = Runnable { if (!replied.get() && !finished.get()) tryShot(n + 1) }
+                handler.postDelayed(retry, 1800)
+                try {
+                    amap.getMapScreenShot(object : AMap.OnMapScreenShotListener {
+                        override fun onMapScreenShot(bitmap: Bitmap?) {}
+                        override fun onMapScreenShot(bitmap: Bitmap?, status: Int) {
+                            if (replied.getAndSet(true)) return
+                            handler.removeCallbacks(retry)
+                            handler.post {
+                                if (finished.get()) return@post
+                                if (status == 1 && bitmap != null && bitmap.width >= w && bitmap.height >= h) {
+                                    val crop = try { Bitmap.createBitmap(bitmap, 0, 0, w, h) } catch (_: Throwable) { null }
+                                    if (crop != null) { finish(crop, null); return@post }
+                                }
+                                tryShot(n + 1)
+                            }
+                        }
+                    })
+                } catch (e: Throwable) {
+                    replied.set(true); handler.removeCallbacks(retry); tryShot(n + 1)
+                }
+            }, if (n == 0) 1200L else 400L)
+        }
+    }
     private fun destroy() {
         if (!alive) return
         alive=false; AmapSdkRaster.detach(this)
@@ -185,6 +360,7 @@ class AmapCaptureHost private constructor(private val context: Context,private v
         private var current: AmapCaptureHost?=null
         private var activityRef=WeakReference<Activity>(null)
         private var preview=false
+        @Volatile var crossDiag=""                    // v8.3.50 诊断：CrossOverlay 底层 native 实例/bundle 状态（诊断弹窗显示）
         private var serviceContext: Context?=null
         private var backgroundDisplay: MapCaptureDisplay?=null
         fun serviceStarted(context: Context) { serviceContext=context }
@@ -213,6 +389,20 @@ class AmapCaptureHost private constructor(private val context: Context,private v
             return current
         }
         fun togglePreview() { current?.let { it.setPreview(!preview) } }
+        /** v8.3.47 路口模型图出图入口：复用当前高德地图实例（NavActivity 前台时由 activityResumed 创建）
+         *  v8.3.51：优先用导航界面 AMapNaviView 自带的可见地图（导航中持续渲染，官方模型图出图就是在这种可见地图上），
+         *  没有（导航界面不在前台）再退回 AmapCaptureHost 的隐藏地图。 */
+        fun createModelCross(picBuf: ByteArray, w: Int, h: Int, done: (Bitmap?, String?) -> Unit) {
+            val host = current
+            if (host == null) { done(null, "没有高德地图宿主（底图源/主题不满足或界面已暂停）"); return }
+            if (!host.alive) { done(null, "高德地图宿主已销毁"); return }
+            if (!host.loaded) { done(null, "高德地图未加载完成"); return }
+            val navMap = try { (activityRef.get() as? NavActivity)?.naviMap() } catch (_: Throwable) { null }
+            host.handler.post {
+                if (!host.alive) done(null, "高德地图宿主已销毁")
+                else host.createModelCrossBitmap(picBuf, w, h, done, navMap ?: host.map)
+            }
+        }
         fun refresh() {
             val activity=activityRef.get()
             if(activity==null) {

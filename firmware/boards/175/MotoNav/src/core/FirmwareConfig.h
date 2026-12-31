@@ -1,6 +1,6 @@
 #pragma once
 // 版本、诊断选项及路口灯状态，保持原先位于 Arduino.h 之前的顺序。
-#define FW_VERSION "v7.12.44-pages.175c.43"   // v7.12.44：G 页 A+B —— 互补滤波 + 静止时慢速跟踪陀螺零偏 runtimeBias（不动 bodyUp/up）
+#define FW_VERSION "v7.12.48-pages.175c.43"   // v7.12.48：放大图叠加显示尺寸缩到 ≤288×162（双线性一次缩放）+ 1px 青色细边框
 #include "../../TrafficLightLab.h"
 TrafficLightLab trafficLightLab;
 TrafficLightFrame trafficLightFrame;
